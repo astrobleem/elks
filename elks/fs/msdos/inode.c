@@ -15,10 +15,11 @@
 #include <linuxmt/stat.h>
 #include <linuxmt/devnum.h>
 #include <linuxmt/debug.h>
+#include <kmodchar.h>
 
 #ifdef CONFIG_FS_DEV
-/* FAT device table, increase DEVDIR_SIZE to add entries*/
-struct msdos_devdir_entry devnods[DEVDIR_SIZE] = {
+/* Module device numbers mirror the nodes in image/Make.devices. */
+const struct msdos_devdir_entry devnods[] = {
     { "hda",	S_IFBLK | 0644, DEV_HDA                     },
     { "hda1",	S_IFBLK | 0644, DEV_HDA+1                   },
     { "hda2",	S_IFBLK | 0644, DEV_HDA+2                   },
@@ -57,7 +58,11 @@ struct msdos_devdir_entry devnods[DEVDIR_SIZE] = {
     { "tty2",	S_IFCHR | 0644, MKDEV(TTY_MAJOR, 1)         },
     { "tty3",	S_IFCHR | 0644, MKDEV(TTY_MAJOR, 2)         },
     { "tty4",	S_IFCHR | 0644, MKDEV(TTY_MAJOR, 3)         },
+#if defined(CONFIG_NO_PS2_MOUSE) && defined(CONFIG_KMOD_CHAR)
+    { "psaux",  S_IFCHR | 0666, MKDEV(KMOD_CHAR_MAJOR, KMODCHAR_AUX_MINOR) },
+#else
     { "psaux",  S_IFCHR | 0666, MKDEV(TTY_MAJOR, 32)        },
+#endif
     { "ttyS0",	S_IFCHR | 0644, MKDEV(TTY_MAJOR, 64)        },
     { "ttyS1",	S_IFCHR | 0644, MKDEV(TTY_MAJOR, 65)        },
     { "console",S_IFCHR | 0622, MKDEV(TTY_MAJOR, 254)       },
@@ -72,7 +77,16 @@ struct msdos_devdir_entry devnods[DEVDIR_SIZE] = {
     { "3c0",	S_IFCHR | 0644, MKDEV(ETH_MAJOR, 2)         },
     { "ul0",	S_IFCHR | 0644, MKDEV(ETH_MAJOR, 3)         },
     { "le0",	S_IFCHR | 0644, MKDEV(ETH_MAJOR, 4)         },
+#ifdef CONFIG_KMOD_CHAR
+    { "kmodctl",  S_IFCHR | 0600, MKDEV(KMOD_CHAR_MAJOR, KMODCHAR_CTL_MINOR) },
+    { "kmoddemo", S_IFCHR | 0666, MKDEV(KMOD_CHAR_MAJOR, KMODCHAR_DEV_MINOR) },
+    { "vmouse",   S_IFCHR | 0666, MKDEV(KMOD_CHAR_MAJOR, KMODCHAR_MOUSE_MINOR) },
+#ifdef CONFIG_KMOD_LPT
+    { "lp0",      S_IFCHR | 0666, MKDEV(KMOD_CHAR_MAJOR, KMODCHAR_PRINTER_MINOR) },
+#endif
+#endif
 };
+const unsigned int devnods_count = sizeof(devnods) / sizeof(devnods[0]);
 #endif
 
 static struct super_operations msdos_sops;

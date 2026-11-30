@@ -72,6 +72,9 @@ static segment_s *lpt_state;
 static kmod_lpt_buffered_t lpt_buffer;
 static unsigned int lpt_port;
 static unsigned char lpt_writing;
+#ifdef CONFIG_KMOD_NE
+static unsigned char lpt_ne, lpt_ne_budget;
+#endif
 
 /* Only the kernel chooses the BIOS-advertised device. One bounded attempt
  * under this service ABI; it is the caller, not the module, that sleeps. */
@@ -99,6 +102,15 @@ static int lpt_op(unsigned int op, unsigned int arg)
 {
     struct kmod_lpt_services services;
     unsigned int stackseg;
+#ifdef CONFIG_KMOD_NE
+    if (lpt_ne) {
+        int status;
+        lpt_ne_budget = op == KMOD_LPT_PUMP ? KMOD_LPT_BATCH : 0;
+        status = kmod_ne_lpt_op(op, arg);
+        lpt_ne_budget = 0;
+        return status;
+    }
+#endif
     services.version = KMOD_LPT_SERVICE_ABI;
     services.bytes = sizeof(services);
     services.emit = lpt_emit;
@@ -118,6 +130,16 @@ static unsigned int lpt_pick_port(void)
     }
     return 0;
 }
+
+#ifdef CONFIG_KMOD_NE
+unsigned int __attribute__((__cdecl__)) kmod_lpt_ne_emit(unsigned int value)
+{
+    if (!lpt_ne_budget || value > 255)
+        return KMOD_LPT_IOERR;
+    --lpt_ne_budget;
+    return lpt_emit(value);
+}
+#endif
 
 static size_t lpt_buffered_write(struct file *file, char *buffer, size_t count)
 {
@@ -259,6 +281,29 @@ static unsigned char module_dsp;
 #endif
 #ifdef CONFIG_KMOD_LPT
 static unsigned char module_lpt;
+#if defined(KMOD_LPT_BUFFERED) && defined(CONFIG_KMOD_NE)
+int kmod_lpt_ne_prepare(void)
+{
+    unsigned int port;
+    if (module_lpt || lpt_ne)
+        return -EBUSY;
+    port = lpt_pick_port();
+    if (!port)
+        return -ENODEV;
+    lpt_port = port;
+    lpt_ne = 1;
+    return 0;
+}
+
+int kmod_lpt_ne_detach(void)
+{
+    if (open_files || lpt_writing)
+        return -EBUSY;
+    lpt_ne = 0;
+    lpt_port = 0;
+    return 0;
+}
+#endif
 #endif
 
 #ifdef CONFIG_ARCH_PC98
@@ -348,6 +393,10 @@ static int load_module(void *user_arg)
 #endif
 #ifdef KMOD_LPT_BUFFERED
     case '7':
+#ifdef CONFIG_KMOD_NE
+        if (lpt_ne)
+            return -EBUSY;
+#endif
         if (output != KMOD_LPT_SERVICE_ABI)
             return -EINVAL;
         if (!lpt_pick_port())
@@ -360,6 +409,10 @@ static int load_module(void *user_arg)
         break;
 #ifdef CONFIG_KMOD_LPT
     case '2':
+#if defined(KMOD_LPT_BUFFERED) && defined(CONFIG_KMOD_NE)
+        if (lpt_ne)
+            return -EBUSY;
+#endif
         /* Verify that the BIOS actually advertises the requested base. */
         if (output != KMOD_LPT_PORT && output != KMOD_LPT_ALT_PORT)
             return -EINVAL;
@@ -480,6 +533,9 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
     switch (cmd) {
 #ifdef CONFIG_KMOD_NE
     case KMODNE_LOAD: case KMODNE_UNLOAD: case KMODNE_CALL: case KMODNE_QUERY:
+#if defined(KMOD_LPT_BUFFERED)
+    case KMODNE_LPT_ATTACH: case KMODNE_LPT_DETACH:
+#endif
         return kmod_ne_ioctl(cmd, arg);
 #endif
     case KMODCHAR_LOAD:
@@ -610,7 +666,11 @@ static int kmodchar_open(struct inode *inode, struct file *file)
         return 0;
 #ifdef CONFIG_KMOD_LPT
     case KMODCHAR_PRINTER_MINOR:
-        if (!module_lpt)
+        if (!module_lpt
+#if defined(KMOD_LPT_BUFFERED) && defined(CONFIG_KMOD_NE)
+            && !lpt_ne
+#endif
+            )
             return -ENODEV;
         if (file->f_mode != FMODE_WRITE)
             return -EACCES;
@@ -721,10 +781,19 @@ static size_t kmodchar_write(struct inode *inode, struct file *file, char *buffe
     unsigned int i;
     int error;
 
-    if (MINOR(inode->i_rdev) != KMODCHAR_PRINTER_MINOR || !module_lpt)
+    if (MINOR(inode->i_rdev) != KMODCHAR_PRINTER_MINOR ||
+        (!module_lpt
+#if defined(KMOD_LPT_BUFFERED) && defined(CONFIG_KMOD_NE)
+        && !lpt_ne
+#endif
+        ))
         return -EINVAL;
 #ifdef KMOD_LPT_BUFFERED
-    if (lpt_state)
+    if (lpt_state
+#ifdef CONFIG_KMOD_NE
+        || lpt_ne
+#endif
+        )
         return lpt_buffered_write(file, buffer, count);
 #endif
     /* Limit time spent in one non-sleeping file operation. */

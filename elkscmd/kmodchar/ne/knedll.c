@@ -228,9 +228,10 @@ int main(int argc,char **argv)
     const char *path, *slash;
     unsigned dirlen;
     int err;
-    if (!((argc==3 && (!strcmp(argv[1],"load") || !strcmp(argv[1],"unload"))) ||
+    if (!((argc==3 && (!strcmp(argv[1],"load") || !strcmp(argv[1],"unload") ||
+        !strcmp(argv[1],"lpt-attach") || !strcmp(argv[1],"lpt-detach"))) ||
         (argc==4 && !strcmp(argv[1],"call")))) {
-        fputs("usage: knedll load path/to/name.dll | knedll unload NAME | knedll call NAME EXPORT|@ORDINAL\n",stderr);
+        fputs("usage: knedll load path/to/name.dll | knedll unload NAME | knedll call NAME EXPORT|@ORDINAL | knedll lpt-attach|lpt-detach NAME\n",stderr);
         return 2;
     }
     ctl=open("/dev/kmodctl",O_RDWR);
@@ -245,8 +246,10 @@ int main(int argc,char **argv)
         perror(path);
         return 1;
     }
-    if (!strcmp(argv[1],"unload")) {
-        if (!query(KMODNE_UNLOAD,path))
+    if (strcmp(argv[1],"load")) {
+        unsigned int op=!strcmp(argv[1],"unload") ? KMODNE_UNLOAD :
+            !strcmp(argv[1],"lpt-attach") ? KMODNE_LPT_ATTACH : KMODNE_LPT_DETACH;
+        if (!query(op,path))
             return 0;
         perror(path);
         return 1;

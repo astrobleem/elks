@@ -1,3 +1,4 @@
+#include <linuxmt/config.h>
 /* Real-mode, syscall context only. No reentry, IRQ entry, or sleeping DLLs. */
         .arch i8086
         .code16
@@ -84,6 +85,45 @@ kmod_ne_inc:
         popw %bp
         lret
 
+#if defined(CONFIG_KMOD_LPT) && defined(CONFIG_KMOD_STATEFUL)
+        .globl kmod_ne_invoke_lpt
+kmod_ne_invoke_lpt:
+        pushw %bp
+        movw %sp,%bp
+        pushw %ds
+        pushw %es
+        pushw %si
+        pushw %di
+        movw %ds,%cs:ne_host_ds
+        movw 8(%bp),%ax
+        movw %ax,%ds
+        pushw 12(%bp)
+        pushw 10(%bp)
+        lcall *4(%bp)
+        addw $4,%sp
+        popw %di
+        popw %si
+        popw %es
+        popw %ds
+        popw %bp
+        ret
+
+        .globl kmod_ne_lpt_emit_gate
+kmod_ne_lpt_emit_gate:
+        pushw %bp
+        movw %sp,%bp
+        pushw %ds
+        pushw %es
+        movw %cs:ne_host_ds,%ds
+        pushw 6(%bp)
+        call kmod_lpt_ne_emit
+        addw $2,%sp
+        popw %es
+        popw %ds
+        popw %bp
+        lret
+
+#endif
 ne_host_ds:
         .word 0
 ne_empty:

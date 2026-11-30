@@ -5,6 +5,8 @@
 #define KMODNE_UNLOAD  0x6d11
 #define KMODNE_CALL    0x6d12
 #define KMODNE_QUERY   0x6d13
+#define KMODNE_LPT_ATTACH  0x6d14
+#define KMODNE_LPT_DETACH  0x6d15
 #define KMODNE_SLOTS   3
 #define KMODNE_NAME    16
 #define KMODNE_SYMBOL  64
@@ -24,6 +26,11 @@ struct kmodne_request {
 };
 
 #ifdef __KERNEL__
+#if defined(CONFIG_KMOD_LPT) && defined(CONFIG_KMOD_STATEFUL)
+int kmod_ne_lpt_op(unsigned int op, unsigned int arg);
+int kmod_lpt_ne_prepare(void);
+int kmod_lpt_ne_detach(void);
+#endif
 int kmod_ne_ioctl(unsigned int command, unsigned int argument);
 #endif
 #endif

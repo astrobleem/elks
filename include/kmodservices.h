@@ -4,13 +4,7 @@
 #define KMOD_SERVICE_ABI     1
 #define KMOD_SERVICE_OUTPUT  4
 
-#define KMOD_LPT_SERVICE_ABI 1
-#define KMOD_LPT_BATCH      16
-#define KMOD_LPT_STATE_SIZE 32
-#define KMOD_LPT_RESET      0
-#define KMOD_LPT_APPEND     1
-#define KMOD_LPT_PUMP       2
-#define KMOD_LPT_COUNT      3
+#include <kmodlpt.h>
 
 #ifndef __ASSEMBLER__
 /* KMC6 experiment: state is allocated by the loader. No imports or

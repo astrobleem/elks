@@ -22,6 +22,14 @@ static struct library libs[SLOT_COUNT];
 static struct library *building;
 static unsigned char executing;
 static volatile unsigned int addend = 1;
+#if defined(CONFIG_KMOD_LPT) && defined(CONFIG_KMOD_STATEFUL)
+#define NE_LPT 1
+static struct library *printer;
+static struct ne_addr printer_entry;
+unsigned int __far __attribute__((__cdecl__)) kmod_ne_lpt_emit_gate(unsigned int);
+int __attribute__((__cdecl__)) kmod_ne_invoke_lpt(unsigned int,
+    unsigned int,unsigned int,unsigned int,unsigned int);
+#endif
 
 unsigned int __attribute__((__cdecl__)) kmod_ne_invoke(unsigned int,
     unsigned int, unsigned int);
@@ -106,6 +114,14 @@ static int resolve(const char *module,const char *symbol,unsigned ordinal,
             out->off=p;
             return 0;
         }
+#ifdef NE_LPT
+        if (symbol && eq(symbol,"LPTEMIT1")) {
+            unsigned long p=(unsigned long)kmod_ne_lpt_emit_gate;
+            out->seg=p>>16;
+            out->off=p;
+            return 0;
+        }
+#endif
     } else {
         int found=slot_by_name(module);
         if (found >= 0 && !ne_find_export(&libs[found].ne,symbol,ordinal,out)) {
@@ -206,6 +222,20 @@ static unsigned int module_ds(const struct ne_dll *n)
     return ds;
 }
 
+#ifdef NE_LPT
+int kmod_ne_lpt_op(unsigned int op,unsigned int arg)
+{
+    int rc;
+    if (!printer || executing || building)
+        return -EBUSY;
+    executing=1;
+    rc=kmod_ne_invoke_lpt(printer_entry.off,printer_entry.seg,
+        module_ds(&printer->ne),op,arg);
+    executing=0;
+    return rc;
+}
+#endif
+
 int kmod_ne_ioctl(unsigned int command,unsigned int arg)
 {
     struct kmodne_request q;
@@ -227,7 +257,36 @@ int kmod_ne_ioctl(unsigned int command,unsigned int arg)
     m=&libs[slot];
     if (command==KMODNE_QUERY)
         return 0;
+#ifdef NE_LPT
+    if (command==KMODNE_LPT_ATTACH) {
+        int rc;
+        if (printer)
+            return -EBUSY;
+        if (ne_find_export(&m->ne,"_LptOp1",0,&entry) ||
+            !code_entry(&m->ne,&entry))
+            return -ENOEXEC;
+        rc=kmod_lpt_ne_prepare();
+        if (rc)
+            return rc;
+        printer_entry=entry;
+        printer=m;
+        return 0;
+    }
+    if (command==KMODNE_LPT_DETACH) {
+        int rc;
+        if (printer!=m)
+            return -ENODEV;
+        rc=kmod_lpt_ne_detach();
+        if (!rc)
+            printer=NULL;
+        return rc;
+    }
+#endif
     if (command==KMODNE_UNLOAD) {
+#ifdef NE_LPT
+        if (printer==m)
+            return -EBUSY;
+#endif
         for (i=0;i<SLOT_COUNT;++i)
             if (libs[i].loaded && (libs[i].depends & (1<<slot)))
                 return -EBUSY;
@@ -248,6 +307,11 @@ int kmod_ne_ioctl(unsigned int command,unsigned int arg)
     if (m->ne.target==2 && !ne_find_export(&m->ne,"WEP",0,&wep) &&
         entry.seg==wep.seg && entry.off==wep.off)
         return -EINVAL; /* Cleanup takes a parameter; not a no-arg export. */
+#ifdef NE_LPT
+    if (!ne_find_export(&m->ne,"_LptOp1",0,&wep) &&
+        entry.seg==wep.seg && entry.off==wep.off)
+        return -EINVAL; /* Device callback requires arguments. */
+#endif
     if (verify_area(VERIFY_WRITE,(void *)arg,sizeof(q)))
         return -EFAULT;
     executing=1;

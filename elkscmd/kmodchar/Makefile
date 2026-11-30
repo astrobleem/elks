@@ -9,6 +9,9 @@ all: hello.kmc kmodctl kmodtest vmouse-run
 ifeq ($(shell grep -x 'CONFIG_NO_PS2_MOUSE=y' "$(TOPDIR)/.config"),CONFIG_NO_PS2_MOUSE=y)
 install: vmaux.kmc
 endif
+ifeq ($(shell grep -x 'CONFIG_KMOD_DSP=y' "$(TOPDIR)/.config"),CONFIG_KMOD_DSP=y)
+install: sb220.kmc
+endif
 install: kmodctl vmouse-run hello.kmc vmkeys.kmc vmpmr.kmc lpt378.kmc lpt278.kmc
 	install -d $(DESTDIR)/bin $(DESTDIR)/lib/kmod
 	install -m 0755 kmodctl vmouse-run $(DESTDIR)/bin/
@@ -18,6 +21,10 @@ ifeq ($(shell grep -x 'CONFIG_KMOD_LPT=y' "$(TOPDIR)/.config"),CONFIG_KMOD_LPT=y
 endif
 ifeq ($(shell grep -x 'CONFIG_NO_PS2_MOUSE=y' "$(TOPDIR)/.config"),CONFIG_NO_PS2_MOUSE=y)
 	install -m 0644 vmaux.kmc $(DESTDIR)/lib/kmod/
+endif
+
+ifeq ($(shell grep -x 'CONFIG_KMOD_DSP=y' "$(TOPDIR)/.config"),CONFIG_KMOD_DSP=y)
+	install -m 0644 sb220.kmc $(DESTDIR)/lib/kmod/
 endif
 
 hello.o: hello.S

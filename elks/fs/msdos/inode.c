@@ -85,6 +85,9 @@ const struct msdos_devdir_entry devnods[] = {
     { "lp0",      S_IFCHR | 0666, MKDEV(KMOD_CHAR_MAJOR, KMODCHAR_PRINTER_MINOR) },
 #endif
 #endif
+#if defined(CONFIG_KMOD_DSP) || defined(CONFIG_CHAR_DEV_DSP)
+    { "dsp",      S_IFCHR | 0666, MKDEV(DSP_MAJOR, 0) },
+#endif
 };
 const unsigned int devnods_count = sizeof(devnods) / sizeof(devnods[0]);
 #endif

@@ -78,6 +78,29 @@ static void auto_load(const char *path,unsigned int fail)
         WEXITSTATUS(status)==fail,"knedll load outcome");
 }
 
+static void cli_call(const char *mod,const char *ex,const char *value)
+{
+    pid_t child;
+    int p[2], status, got;
+    char bytes[16]={0};
+    check(!pipe(p),"knedll pipe");
+    child=fork();
+    check(child!=(pid_t)-1,"fork CLI call");
+    if (!child) {
+        close(p[0]);
+        if (dup2(p[1],1)!=1)
+            _exit(126);
+        close(p[1]);
+        execl("/root/knedll","knedll","call",mod,ex,(char *)0);
+        _exit(127);
+    }
+    close(p[1]);
+    got=read(p[0],bytes,sizeof(bytes)-1);
+    close(p[0]);
+    check(wait(&status)==child && !status && got>0 && !strcmp(bytes,value),
+        "knedll printed returned AX");
+}
+
 int main(void)
 {
     pid_t child;
@@ -140,12 +163,13 @@ int main(void)
     check(invoke("front",NULL,1)==63,"Microsoft C independent data across calls");
     check(invoke("base","_Bump",0)==22,"Microsoft C provider's own state");
     unload("front",0);
+    check(invoke("base","_Bump",0)==29,"stock C WEP ran once with provider pinned");
     unload("base",0);
     auto_load("/root/front.dll",0);
     check(is_loaded("base") && is_loaded("front"),"automatic dependency");
-    check(invoke("front","_Run",0)==28,"automatic loaded dependencies run");
+    cli_call("front","_Run","28\n");
     auto_load("/root/front.dll",0);
-    check(invoke("front",NULL,1)==63,"repeat load did not reset data");
+    cli_call("front","@1","63\n");
     unload("base",EBUSY);
     unload("front",0);
     unload("base",0);

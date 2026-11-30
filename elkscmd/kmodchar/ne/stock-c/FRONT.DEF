@@ -3,6 +3,7 @@ DATA SINGLE
 EXPORTS
     _Run @1 RESIDENTNAME
     _RunExplicit @2 RESIDENTNAME
+    WEP @3 RESIDENTNAME
 IMPORTS
     _FromOrdinal=BASE.1
     _FromName=BASE._Bump

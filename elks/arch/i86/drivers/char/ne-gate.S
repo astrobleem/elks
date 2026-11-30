@@ -45,6 +45,30 @@ kmod_ne_init:
         popw %bp
         ret
 
+        /* Windows Exit Procedure: pass WEP_FREE_DLL (0). Reset the
+         * outgoing argument slot even if an old WEP returns with plain RETF. */
+        .globl kmod_ne_wep
+kmod_ne_wep:
+        pushw %bp
+        movw %sp,%bp
+        pushw %ds
+        pushw %es
+        pushw %si
+        pushw %di
+        movw %ds,%cs:ne_host_ds
+        movw 8(%bp),%ax
+        movw %ax,%ds
+        xorw %ax,%ax
+        pushw %ax
+        lcall *4(%bp)
+        leaw -8(%bp),%sp
+        popw %di
+        popw %si
+        popw %es
+        popw %ds
+        popw %bp
+        ret
+
         .globl kmod_ne_inc
 kmod_ne_inc:
         pushw %bp

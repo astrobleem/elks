@@ -14,3 +14,10 @@ unsigned _far _cdecl _export RunExplicit(void)
     count+=FromExplicit();
     return count;
 }
+
+int _far _pascal _export WEP(unsigned reason)
+{
+    if (reason==0)
+        (void)FromExplicit();
+    return 1;
+}

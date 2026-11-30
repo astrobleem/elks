@@ -186,13 +186,51 @@ static int load_node(const char *path,const char *want,unsigned int depth)
     return 0;
 }
 
+static int call_export(const char *name,const char *selector)
+{
+    struct kmodne_request q;
+    unsigned int ord=0;
+    if (!safe_name(name) || strlen(name)>=sizeof(q.module) || !*selector) {
+        errno=EINVAL;
+        return -1;
+    }
+    memset(&q,0,sizeof(q));
+    strcpy(q.module,name);
+    if (*selector=='@') {
+        while (*++selector) {
+            unsigned int d=*selector-'0';
+            if (d>9 || ord>(65535U-d)/10U) {
+                errno=EINVAL;
+                return -1;
+            }
+            ord=ord*10+d;
+        }
+        if (!ord) {
+            errno=EINVAL;
+            return -1;
+        }
+        q.ordinal=ord;
+    } else {
+        if (strlen(selector)>=sizeof(q.symbol)) {
+            errno=EINVAL;
+            return -1;
+        }
+        strcpy(q.symbol,selector);
+    }
+    if (ioctl(ctl,KMODNE_CALL,&q))
+        return -1;
+    printf("%u\n",q.result);
+    return 0;
+}
+
 int main(int argc,char **argv)
 {
     const char *path, *slash;
     unsigned dirlen;
     int err;
-    if (argc!=3 || (strcmp(argv[1],"load") && strcmp(argv[1],"unload"))) {
-        fputs("usage: knedll load path/to/name.dll | knedll unload NAME\n",stderr);
+    if (!((argc==3 && (!strcmp(argv[1],"load") || !strcmp(argv[1],"unload"))) ||
+        (argc==4 && !strcmp(argv[1],"call")))) {
+        fputs("usage: knedll load path/to/name.dll | knedll unload NAME | knedll call NAME EXPORT|@ORDINAL\n",stderr);
         return 2;
     }
     ctl=open("/dev/kmodctl",O_RDWR);
@@ -201,6 +239,12 @@ int main(int argc,char **argv)
         return 1;
     }
     path=argv[2];
+    if (argc==4) {
+        if (!call_export(path,argv[3]))
+            return 0;
+        perror(path);
+        return 1;
+    }
     if (!strcmp(argv[1],"unload")) {
         if (!query(KMODNE_UNLOAD,path))
             return 0;

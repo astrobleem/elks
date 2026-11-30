@@ -27,6 +27,8 @@ unsigned int __attribute__((__cdecl__)) kmod_ne_invoke(unsigned int,
     unsigned int, unsigned int);
 unsigned int __attribute__((__cdecl__)) kmod_ne_init(unsigned int,
     unsigned int,unsigned int,unsigned int);
+void __attribute__((__cdecl__)) kmod_ne_wep(unsigned int,
+    unsigned int,unsigned int);
 unsigned int __far __attribute__((__cdecl__)) kmod_ne_inc(unsigned int);
 
 unsigned int __attribute__((__cdecl__)) kmod_ne_inc_impl(unsigned int value)
@@ -184,13 +186,33 @@ static int has_nul(const char *s,unsigned int n)
     return 0;
 }
 
+static int code_entry(const struct ne_dll *n,const struct ne_addr *entry)
+{
+    unsigned int i;
+    for (i=0;i<n->nseg;++i) {
+        const struct ne_segment_map *seg=&n->segs[i];
+        if (seg->seg==entry->seg)
+            return !(seg->flags&1) && entry->off<seg->size;
+    }
+    return 0;
+}
+
+static unsigned int module_ds(const struct ne_dll *n)
+{
+    unsigned int ds;
+    if (n->ds)
+        return n->segs[n->ds-1].seg;
+    __asm__ volatile ("movw %%ds,%0" : "=r"(ds));
+    return ds;
+}
+
 int kmod_ne_ioctl(unsigned int command,unsigned int arg)
 {
     struct kmodne_request q;
     struct library *m;
     int slot;
-    unsigned int i, ds=0;
-    struct ne_addr entry;
+    unsigned int i;
+    struct ne_addr entry,wep;
     if (executing || building)
         return -EBUSY;
     if (command==KMODNE_LOAD)
@@ -209,26 +231,27 @@ int kmod_ne_ioctl(unsigned int command,unsigned int arg)
         for (i=0;i<SLOT_COUNT;++i)
             if (libs[i].loaded && (libs[i].depends & (1<<slot)))
                 return -EBUSY;
+        if (m->ne.target==2 && !ne_find_export(&m->ne,"WEP",0,&entry) &&
+            code_entry(&m->ne,&entry)) {
+            executing=1;
+            kmod_ne_wep(entry.off,entry.seg,module_ds(&m->ne));
+            executing=0;
+        }
         drop(m);
         return 0;
     }
     if (command!=KMODNE_CALL ||
         ne_find_export(&m->ne,*q.symbol ? q.symbol : NULL,q.ordinal,&entry))
         return -ENOENT;
-    for (i=0;i<m->ne.nseg;++i)
-        if (m->ne.segs[i].seg==entry.seg)
-            break;
-    if (i==m->ne.nseg || (m->ne.segs[i].flags&1) ||
-        entry.off>=m->ne.segs[i].size)
+    if (!code_entry(&m->ne,&entry))
         return -ENOEXEC;
+    if (m->ne.target==2 && !ne_find_export(&m->ne,"WEP",0,&wep) &&
+        entry.seg==wep.seg && entry.off==wep.off)
+        return -EINVAL; /* Cleanup takes a parameter; not a no-arg export. */
     if (verify_area(VERIFY_WRITE,(void *)arg,sizeof(q)))
         return -EFAULT;
-    if (m->ne.ds)
-        ds=m->ne.segs[m->ne.ds-1].seg;
-    else
-        __asm__ volatile ("movw %%ds,%0" : "=r"(ds));
     executing=1;
-    q.result=kmod_ne_invoke(entry.off,entry.seg,ds);
+    q.result=kmod_ne_invoke(entry.off,entry.seg,module_ds(&m->ne));
     executing=0;
     memcpy_tofs((void *)arg,&q,sizeof(q));
     return 0;

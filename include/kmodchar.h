@@ -6,6 +6,9 @@
 #define KMODCHAR_CTL_MINOR  0
 #define KMODCHAR_DEV_MINOR  1
 #define KMODCHAR_MOUSE_MINOR 2
+#define KMODCHAR_PRINTER_MINOR 3
+#define KMOD_UNLOAD_DEVICE 1
+#define KMOD_UNLOAD_MOUSE 2
 #define KMOD_MOUSE_OPEN  0
 #define KMOD_MOUSE_CLOSE 1
 #define KMOD_MOUSE_READY 2
@@ -22,6 +25,7 @@
 #define KMOD_PC98_BEEP_ON    1
 
 #define KMOD_LPT_PORT       0x0378
+#define KMOD_LPT_ALT_PORT   0x0278
 #define KMOD_LPT_SENT       0
 #define KMOD_LPT_BUSY       1
 #define KMOD_LPT_PAPER      2
@@ -37,7 +41,7 @@
  * KMC1: magic[4], text size, entry offset, output length (little-endian words),
  * followed by position-independent 8086 text. The entry is called far using
  * cdecl, with a word offset parameter. Return that byte (zero-extended in AX).
- * KMC2: same layout, last word is the LPT1 base (0x378 only). The
+ * KMC2: same layout, last word is the BIOS-advertised LPT base (0x378 or 0x278). The
  * cdecl far entry takes one word (the byte to write) and returns a
  * KMOD_LPT_* result in AX. The kernel uses a one-writer file policy.
  * KMC3: same layout, last word is the Sound Blaster base (0x220 only).

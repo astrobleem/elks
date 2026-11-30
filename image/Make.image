@@ -47,6 +47,9 @@ template:
 	-chmod 777 $(DESTDIR)/tmp
 	find $(DESTDIR) -name .keep -delete
 	$(MAKE) -C $(ELKSCMD_DIR) -f Make.install install "CONFIG=$(CONFIG)"
+ifeq ($(shell grep -x 'CONFIG_KMOD_CHAR=y' "$(TOPDIR)/.config"),CONFIG_KMOD_CHAR=y)
+	$(MAKE) -C $(ELKSCMD_DIR)/kmodchar install "DESTDIR=$(DESTDIR)"
+endif
 	-chmod 1755 $(DESTDIR)/bin/romprg
 ifdef CONFIG_APPS_360K
 	-rm $(DESTDIR)/etc/hosts
@@ -101,7 +104,7 @@ endif
 #	mfs $(VERBOSE) $(TARGET_FILE) genfs $(MINIX_MKFSOPTS) $(DESTDIR)
 ifdef CONFIG_IMG_DEV
 	# command to make char/block devices in image (no sudo required)
-	$(MAKE) -f Make.devices "MKDEV=mfs $(TARGET_FILE) mknod"
+	$(MAKE) -f Make.devices "KERNEL_CONFIG=$(TOPDIR)/.config" "MKDEV=mfs $(TARGET_FILE) mknod"
 endif
 ifdef CONFIG_IMG_BOOT
 	setboot $(TARGET_FILE) $(BPB) $(FD_MINIX_BOOT)

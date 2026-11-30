@@ -36,7 +36,10 @@ static module_entry_t module_read_byte;
 static unsigned int module_output;
 static unsigned int open_files;
 #ifdef KMOD_MOUSE_STREAM
-static unsigned char module_mouse, mouse_open;
+static segment_s *mouse_text;
+static module_entry_t mouse_entry;
+static unsigned int mouse_flags;
+static unsigned char mouse_open;
 static struct wait_queue mouse_wait;
 static struct termios mouse_termios;
 #if defined(CONFIG_CONSOLE_DIRECT) && defined(CONFIG_KEYBOARD_SCANCODE)
@@ -87,7 +90,7 @@ static void mouse_tick(void *unused)
 {
     if (!mouse_open)
         return;
-    if (module_read_byte(KMOD_MOUSE_TICK) > 0)
+    if (mouse_entry(KMOD_MOUSE_TICK) > 0)
         wake_up(&mouse_wait);
     mouse_timer.tl_expires = jiffies + (HZ + 39) / 40;
     add_timer(&mouse_timer);
@@ -104,7 +107,7 @@ static int mouse_select(struct inode *inode, struct file *file, int type)
     if (mouse_keys)
         return key_head!=key_tail;
 #endif
-    return module_read_byte(KMOD_MOUSE_READY) > 0;
+    return mouse_entry(KMOD_MOUSE_READY) > 0;
 }
 #endif
 
@@ -164,8 +167,6 @@ static int load_module(void *user_arg)
     int error;
 #endif
 
-    if (module_text)
-        return -EBUSY;
     if ((unsigned int)user_arg > 0xffffU - sizeof(unsigned int) ||
         verify_area(VERIFY_READ, user_arg, sizeof(unsigned int)))
         return -EFAULT;
@@ -190,6 +191,8 @@ static int load_module(void *user_arg)
     switch (header[3]) {
 #ifdef KMOD_MOUSE_STREAM
     case '4':
+        if (mouse_text)
+            return -EBUSY;
         if (output & ~KMOD_MOUSE_KEYS)
             return -EINVAL;
         break;
@@ -200,10 +203,12 @@ static int load_module(void *user_arg)
         break;
 #ifdef CONFIG_KMOD_LPT
     case '2':
-        /* The BIOS must report a real LPT1 at our one supported base. */
-        if (output != KMOD_LPT_PORT)
+        /* Verify that the BIOS actually advertises the requested base. */
+        if (output != KMOD_LPT_PORT && output != KMOD_LPT_ALT_PORT)
             return -EINVAL;
-        if (peekw(0x0008, 0x0040) != KMOD_LPT_PORT)
+        if (peekw(0x0008, 0x0040) != output &&
+            peekw(0x000a, 0x0040) != output &&
+            peekw(0x000c, 0x0040) != output)
             return -ENODEV;
         break;
 #endif
@@ -223,6 +228,9 @@ static int load_module(void *user_arg)
         return -EINVAL;
     }
 
+    if (header[3] != '4' && module_text)
+        return -EBUSY;
+
     /* No process owns this segment: it survives the loader process exit. */
     text = seg_alloc((size + 15) >> 4, SEG_FLAG_KMOD);
     if (!text)
@@ -230,6 +238,14 @@ static int load_module(void *user_arg)
     fmemcpyb(0, text->base,
         (char *)user_arg + sizeof(unsigned int) + KMODCHAR_HEADER_LEN,
         current->t_regs.ds, size);
+#ifdef KMOD_MOUSE_STREAM
+    if (header[3] == '4') {
+        mouse_entry = (module_entry_t)_MK_FP(text->base, entry);
+        mouse_flags = output;
+        mouse_text = text;
+        return 0;
+    }
+#endif
     module_read_byte = (module_entry_t)_MK_FP(text->base, entry);
 #ifdef CONFIG_KMOD_DSP
     if (header[3] == '3') {
@@ -244,9 +260,6 @@ static int load_module(void *user_arg)
 #endif
 #ifdef CONFIG_KMOD_LPT
     module_lpt = header[3] == '2';
-#endif
-#ifdef KMOD_MOUSE_STREAM
-    module_mouse = header[3] == '4';
 #endif
     module_output = output;
     module_text = text;
@@ -281,6 +294,24 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
     case KMODCHAR_LOAD:
         return load_module((void *)arg);
     case KMODCHAR_UNLOAD:
+#ifdef KMOD_MOUSE_STREAM
+        if (!arg && mouse_text && module_text)
+            return -EINVAL; /* caller must choose; never unload both */
+        if (arg == KMOD_UNLOAD_MOUSE || (!arg && mouse_text)) {
+            if (!mouse_text)
+                return -ENODEV;
+            if (mouse_open)
+                return -EBUSY;
+            text = mouse_text;
+            mouse_text = NULL;
+            mouse_entry = NULL;
+            mouse_flags = 0;
+            seg_put(text);
+            return 0;
+        }
+#endif
+        if (arg && arg != KMOD_UNLOAD_DEVICE)
+            return -EINVAL;
         if (!module_text)
             return -ENODEV;
         if (open_files)
@@ -304,9 +335,6 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
             restore_flags(flags);
         }
 #endif
-#ifdef KMOD_MOUSE_STREAM
-        module_mouse = 0;
-#endif
         text = module_text;
         module_text = NULL;
         module_read_byte = NULL;
@@ -328,22 +356,21 @@ static int kmodchar_open(struct inode *inode, struct file *file)
         return suser() ? 0 : -EPERM;
 #ifdef KMOD_MOUSE_STREAM
     case KMODCHAR_MOUSE_MINOR:
-        if (!module_mouse || !module_text)
+        if (!mouse_text)
             return -ENODEV;
         if (file->f_mode != FMODE_READ)
             return -EACCES;
         if (mouse_open)
             return -EBUSY;
         {
-            int result=module_read_byte(KMOD_MOUSE_OPEN);
+            int result=mouse_entry(KMOD_MOUSE_OPEN);
 #ifdef KMOD_MOUSE_KEYBOARD
-            mouse_keys=result==1 && (module_output & KMOD_MOUSE_KEYS) &&
+            mouse_keys=result==1 && (mouse_flags & KMOD_MOUSE_KEYS) &&
                 current->tty && current->tty->minor==Current_VCminor;
             if (mouse_keys) {
                 key_head=key_tail=0;
                 mouse_vc=Current_VCminor;
                 mouse_termios.c_cflag=B1200 | CS7 | CREAD;
-                ++open_files;
                 mouse_open=1;
                 printk("vmouse: no mouse found; Alt+arrows, Alt+Space/Enter active\n");
                 return 0;
@@ -353,7 +380,6 @@ static int kmodchar_open(struct inode *inode, struct file *file)
                 return result==1?-ENODEV:-EBUSY;
         }
         mouse_termios.c_cflag = B1200 | CS7 | CREAD;
-        ++open_files;
         mouse_open = 1;
         mouse_timer.tl_expires = jiffies + 1;
         add_timer(&mouse_timer);
@@ -362,11 +388,10 @@ static int kmodchar_open(struct inode *inode, struct file *file)
     case KMODCHAR_DEV_MINOR:
         if (!module_text)
             return -ENODEV;
-#ifdef KMOD_MOUSE_STREAM
-        if (module_mouse)
+#ifdef CONFIG_KMOD_LPT
+        if (module_lpt)
             return -ENODEV;
 #endif
-            return -ENODEV;
 #ifdef CONFIG_ARCH_PC98
         if (module_bell)
             return -ENODEV;    /* only the existing console BEL controls KMCB */
@@ -375,16 +400,19 @@ static int kmodchar_open(struct inode *inode, struct file *file)
         if (module_dsp)
             return -ENODEV;    /* KMC3 uses /dev/dsp, not /dev/kmoddemo */
 #endif
-#ifdef CONFIG_KMOD_LPT
-        if (module_lpt) {
-            if (file->f_mode != FMODE_WRITE)
-                return -EACCES;
-            if (open_files)
-                return -EBUSY;
-        }
-#endif
         open_files++;
         return 0;
+#ifdef CONFIG_KMOD_LPT
+    case KMODCHAR_PRINTER_MINOR:
+        if (!module_lpt)
+            return -ENODEV;
+        if (file->f_mode != FMODE_WRITE)
+            return -EACCES;
+        if (open_files)
+            return -EBUSY;
+        open_files++;
+        return 0;
+#endif
     default:
         return -ENODEV;
     }
@@ -398,17 +426,19 @@ static void kmodchar_release(struct inode *inode, struct file *file)
 #ifdef KMOD_MOUSE_KEYBOARD
         if (mouse_keys) {
             mouse_keys=0;
-            --open_files;
             return;
         }
 #endif
         del_timer(&mouse_timer);
-        module_read_byte(KMOD_MOUSE_CLOSE);
-        --open_files;
+        mouse_entry(KMOD_MOUSE_CLOSE);
         return;
     }
 #endif
-    if (MINOR(inode->i_rdev) == KMODCHAR_DEV_MINOR)
+    if (MINOR(inode->i_rdev) == KMODCHAR_DEV_MINOR
+#ifdef CONFIG_KMOD_LPT
+        || MINOR(inode->i_rdev) == KMODCHAR_PRINTER_MINOR
+#endif
+       )
         open_files--;
 }
 
@@ -437,7 +467,7 @@ static size_t kmodchar_read(struct inode *inode, struct file *file, char *buffer
                 key_tail=(t+1)&31;
             } else
 #endif
-            v = module_read_byte(KMOD_MOUSE_READ);
+            v = mouse_entry(KMOD_MOUSE_READ);
             if (v < 0 || v > 255)
                 break;
             put_user_char(v, buffer + i);
@@ -473,7 +503,7 @@ static size_t kmodchar_write(struct inode *inode, struct file *file, char *buffe
     unsigned int i;
     int error;
 
-    if (MINOR(inode->i_rdev) != KMODCHAR_DEV_MINOR || !module_lpt)
+    if (MINOR(inode->i_rdev) != KMODCHAR_PRINTER_MINOR || !module_lpt)
         return -EINVAL;
     /* Limit time spent in one non-sleeping file operation. */
     if (count > 64)

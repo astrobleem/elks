@@ -40,14 +40,22 @@ static int read_image(const char *path, struct kmodchar_upload *image)
 int main(int argc, char **argv)
 {
     struct kmodchar_upload image;
-    int fd, rc;
+    int fd, rc, unload = 0, load;
 
-    if (!((argc == 3 && !strcmp(argv[1], "load")) ||
-          (argc == 2 && !strcmp(argv[1], "unload")))) {
-        fprintf(stderr, "usage: kmodctl load module.kmc | unload\n");
-        return 2;
+    load = argc == 3 && !strcmp(argv[1], "load");
+    if (!load) {
+        if (argc == 3 && !strcmp(argv[1], "unload")) {
+            if (!strcmp(argv[2], "device"))
+                unload = KMOD_UNLOAD_DEVICE;
+            else if (!strcmp(argv[2], "mouse"))
+                unload = KMOD_UNLOAD_MOUSE;
+        }
+        if (!(argc == 2 && !strcmp(argv[1], "unload")) && !unload) {
+            fprintf(stderr, "usage: kmodctl load module.kmc | unload [device|mouse]\n");
+            return 2;
+        }
     }
-    if (argc == 3 && read_image(argv[2], &image) < 0) {
+    if (load && read_image(argv[2], &image) < 0) {
         perror(argv[2]);
         return 1;
     }
@@ -56,8 +64,8 @@ int main(int argc, char **argv)
         perror(CONTROL);
         return 1;
     }
-    rc = argc == 3 ? ioctl(fd, KMODCHAR_LOAD, &image) :
-        ioctl(fd, KMODCHAR_UNLOAD, 0);
+    rc = load ? ioctl(fd, KMODCHAR_LOAD, &image) :
+        ioctl(fd, KMODCHAR_UNLOAD, unload);
     if (rc < 0)
         perror(argv[1]);
     close(fd);

@@ -3,8 +3,16 @@ CC = ia16-elf-gcc
 OBJCOPY = ia16-elf-objcopy
 CFLAGS = -I../../include -Os -Wall -Wextra -march=i8086 -melks-libc -mregparmcall
 
-.PHONY: all clean
+.PHONY: all clean install
 all: hello.kmc kmodctl kmodtest
+
+install: kmodctl hello.kmc vmkeys.kmc vmpmr.kmc lpt378.kmc lpt278.kmc
+	install -d $(DESTDIR)/bin $(DESTDIR)/lib/kmod
+	install -m 0755 kmodctl $(DESTDIR)/bin/
+	install -m 0644 hello.kmc vmkeys.kmc vmpmr.kmc $(DESTDIR)/lib/kmod/
+ifeq ($(shell grep -x 'CONFIG_KMOD_LPT=y' "$(TOPDIR)/.config"),CONFIG_KMOD_LPT=y)
+	install -m 0644 lpt378.kmc lpt278.kmc $(DESTDIR)/lib/kmod/
+endif
 
 hello.o: hello.S
 	$(CC) -march=i8086 -c -o $@ $<
@@ -15,14 +23,20 @@ hello.kmc: hello.o
 vmpmr.o vmreplay.o vmkeys.o: %.o: %.S ../../include/kmodchar.h
 	$(CC) -I../../include -march=i8086 -c -o $@ $<
 
-vmpmr.kmc vmreplay.kmc vmkeys.kmc: %.kmc: %.o
+lpt378.o lpt278.o: lpt%.o: lpt.S ../../include/kmodchar.h
+	$(CC) -I../../include -march=i8086 -DLPT_BASE=0x$* -c -o $@ $<
+
+vmpmr.kmc vmreplay.kmc vmkeys.kmc lpt378.kmc lpt278.kmc: %.kmc: %.o
 	$(OBJCOPY) -O binary -j .text $< $@
 
 kmodctl: kmodctl.c ../../include/kmodchar.h
+	$(CC) $(CFLAGS) -o $@ $<
+
+modpair: modpair.c ../../include/kmodchar.h
 	$(CC) $(CFLAGS) -o $@ $<
 
 kmodtest: kmodtest.c ../../include/kmodchar.h
 	$(CC) $(CFLAGS) -o $@ $<
 
 clean:
-	$(RM) hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc
+	$(RM) hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc lpt378.o lpt278.o lpt378.kmc lpt278.kmc modpair

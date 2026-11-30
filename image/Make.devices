@@ -12,6 +12,7 @@
 #
 
 # CONFIG is passed down by Make.image; a direct invocation may omit it.
+-include $(KERNEL_CONFIG)
 -include $(CONFIG)
 
 devices:
@@ -23,6 +24,15 @@ devices:
 	$(MKDEV) /dev/ttyS0     c 4 64
 	$(MKDEV) /dev/fd0       b 3 32
 	$(MKDEV) /dev/fd1       b 3 40
+
+ifdef CONFIG_KMOD_CHAR
+	$(MKDEV) /dev/kmodctl  c 7 0 1 1 0600
+	$(MKDEV) /dev/kmoddemo c 7 1
+	$(MKDEV) /dev/vmouse   c 7 2
+ifdef CONFIG_KMOD_LPT
+	$(MKDEV) /dev/lp0      c 7 3
+endif
+endif
 
 ##############################################################################
 # Create memory devices.

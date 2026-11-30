@@ -1,6 +1,6 @@
 #include "picomem-mailbox.h"
 
-static pmd_lba wire_pointer(unsigned int off)
+static pmd_lba PMD_FAR wire_pointer(unsigned int off)
 {
     unsigned int low = pmd_get(off);
     unsigned int high = pmd_get(off + 2);
@@ -12,7 +12,7 @@ static pmd_lba wire_pointer(unsigned int off)
 /* Use the board's INT 13h service, not the real-mode BIOS. Only the fixed
  * 512-byte transfer and EndCommand callbacks needed by HDD I/O are accepted.
  * An uncertain completion must never be retried automatically. */
-int pmd_mailbox(pmd_lba dpram, pmd_lba bounce, unsigned int slot,
+int PMD_FAR pmd_mailbox(pmd_lba dpram, pmd_lba bounce, unsigned int slot,
                 unsigned int cyl, unsigned int head, unsigned int sect,
                 int write, unsigned char *buf, pmd_lba polls)
 {

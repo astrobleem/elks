@@ -698,8 +698,8 @@ data_reloc:
 //	call putc
 
 
-#ifdef CONFIG_PM_RAMROOT_DEMO
-	// ELKS and Nano-X cannot invoke the VGA BIOS after PE.
+#if defined(CONFIG_PM_RAMROOT_DEMO) && !defined(CONFIG_PICOM_DISK)
+	// Preselect VGA only for the graphics demo, not the disk test's console.
 	push %bp
 	mov $0x0012,%ax
 	int $0x10

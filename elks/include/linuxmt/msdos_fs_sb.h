@@ -45,7 +45,11 @@ struct msdos_sb_info { /* space in struct super_block is 28 bytes */
 #endif
 
 #ifdef CONFIG_FS_DEV
-#define DEVDIR_SIZE             53              /* # entries in FAT device table */
+#ifdef CONFIG_PICOM_DISK
+#define DEVDIR_SIZE             55
+#else
+#define DEVDIR_SIZE             53
+#endif
 #define DEVINO_BASE             0xFFFFFF00UL    /* faked base of /dev inode numbers */
 
 struct msdos_devdir_entry {

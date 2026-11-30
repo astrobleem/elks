@@ -506,8 +506,10 @@ int INITPROC dev_disabled(int dev)
 {
     int i;
 
-#ifdef CONFIG_PM_RAMROOT_DEMO
-    /* Never probe or drive physical CF after BIOS loaded the RAM fixture. */
+#if defined(CONFIG_PM_RAMROOT_DEMO) && !defined(CONFIG_PICOM_DISK)
+    /* Never probe physical CF after BIOS loaded the RAM fixture. The
+     * optional PicoMEM configuration replaces the ATA transport entirely;
+     * it still honors an explicit disable=cfa below. */
     if (dev == DEV_CFA)
         return 1;
 #endif

@@ -44,6 +44,10 @@ struct msdos_devdir_entry devnods[DEVDIR_SIZE] = {
     { "cfa2",	S_IFBLK | 0644, DEV_CFA+2                   },
     { "cfa3",	S_IFBLK | 0644, DEV_CFA+3                   },
     { "cfa4",	S_IFBLK | 0644, DEV_CFA+4                   },
+#ifdef CONFIG_PICOM_DISK
+    { "cfb",    S_IFBLK | 0444, DEV_CFB                     },
+    { "cfb1",   S_IFBLK | 0600, DEV_CFB+1                   },
+#endif
     { "fd0",	S_IFBLK | 0644, DEV_FD0                     },
     { "fd1",	S_IFBLK | 0644, DEV_FD1                     },
     { "fd2",    S_IFBLK | 0644, DEV_FD2                     },

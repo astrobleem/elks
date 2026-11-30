@@ -144,6 +144,41 @@ static void drop(struct library *m)
     memset(m,0,sizeof(*m));
 }
 
+/* Code/data have already been copied and fixed up. Only the entry table
+ * and the two name tables are needed for future imports and calls. */
+static void compact_exports(struct library *m)
+{
+    struct ne_dll *n=&m->ne;
+    unsigned int ent=n->entries_end-n->entries;
+    unsigned int res=n->resident_end-n->resident;
+    unsigned int non=n->nonresident_end-n->nonresident;
+    uint32_t bytes=(uint32_t)ent+res+non;
+    segment_s *s;
+    unsigned int paras;
+    if (bytes >= n->size)
+        return;
+    paras=(unsigned int)((bytes+15)>>4);
+    if (paras >= m->file->size)
+        return;
+    s=seg_alloc(paras,SEG_FLAG_KMOD);
+    if (!s)
+        return; /* Keep the valid backing image under memory pressure. */
+    fmemcpyb(0,s->base,(void *)(unsigned int)n->entries,m->file->base,ent);
+    fmemcpyb((void *)ent,s->base,(void *)(unsigned int)n->resident,m->file->base,res);
+    if (non)
+        fmemcpyb((void *)(ent+res),s->base,(void *)(unsigned int)n->nonresident,
+            m->file->base,non);
+    seg_put(m->file);
+    m->file=s;
+    n->file=(ne_bytes)_MK_FP(s->base,0);
+    n->size=bytes;
+    n->entries=0;
+    n->entries_end=n->resident=ent;
+    n->resident_end=n->nonresident=ent+res;
+    n->nonresident_end=bytes;
+    n->nmod=0;  /* The import table is no longer available. */
+}
+
 static int load_ne(unsigned int arg)
 {
     struct kmodne_upload u;
@@ -190,6 +225,7 @@ static int load_ne(unsigned int arg)
             return -ENOEXEC;
         }
     }
+    compact_exports(m);
     m->loaded=1;
     return 0;
 }

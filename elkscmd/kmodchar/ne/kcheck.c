@@ -7,6 +7,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <kmodne.h>
+#include <linuxmt/mem.h>
 
 static unsigned char file[8192];
 static int serial, ctl;
@@ -101,6 +102,36 @@ static void cli_call(const char *mod,const char *ex,const char *value)
         "knedll printed returned AX");
 }
 
+static unsigned int main_used(int mem)
+{
+    struct mem_usage u;
+    check(!ioctl(mem,MEM_GETUSAGE,&u),"read main memory usage");
+    return u.main_used;
+}
+
+static void verify_export_storage(void)
+{
+    int mem=open("/dev/kmem",O_RDONLY);
+    unsigned int before,normal,padded;
+    char log[96];
+    check(mem>=0,"open memory info");
+    before=main_used(mem);
+    load("/root/provider.dll",0);
+    normal=main_used(mem);
+    check(invoke("provider","ADD",0)==10,"compact named export");
+    unload("provider",0);
+    check(main_used(mem)==before,"compact ordinary unload");
+    load("/root/nepad.dll",0);
+    padded=main_used(mem);
+    check(invoke("provider",NULL,1)==10,"padded DLL ordinal");
+    unload("provider",0);
+    sprintf(log,"KNE resident RAM KiB: empty %u, normal %u, padded %u, after %u\n",
+        before,normal,padded,main_used(mem));
+    say(log);
+    check(padded==normal && main_used(mem)==before,"do not retain unused file bytes");
+    close(mem);
+}
+
 int main(void)
 {
     pid_t child;
@@ -188,6 +219,7 @@ int main(void)
     check(is_loaded("provider") && invoke("provider",NULL,1)==13 &&
         !is_loaded("consumer"),"rollback preserved existing instance");
     unload("provider",0);
+    verify_export_storage();
     say("KERNEL NE PASS\n");
     return 0;
 }

@@ -94,3 +94,6 @@ consumer=Path("consumer.dll").read_bytes()
 assert consumer.count(b"PROVIDER")==1 and consumer.count(b"\x03ADD")==1
 Path("necycle.dll").write_bytes(consumer.replace(b"PROVIDER",b"CONSUMER"))
 Path("neroll.dll").write_bytes(consumer.replace(b"\x03ADD",b"\x03BAD"))
+
+# Same loaded segments and exports; append a large unused disk tail.
+Path("nepad.dll").write_bytes(Path("provider.dll").read_bytes()+bytes(4096))

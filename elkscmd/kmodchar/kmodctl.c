@@ -49,9 +49,11 @@ int main(int argc, char **argv)
                 unload = KMOD_UNLOAD_DEVICE;
             else if (!strcmp(argv[2], "mouse"))
                 unload = KMOD_UNLOAD_MOUSE;
+            else if (!strcmp(argv[2], "sound"))
+                unload = KMOD_UNLOAD_SOUND;
         }
         if (!(argc == 2 && !strcmp(argv[1], "unload")) && !unload) {
-            fprintf(stderr, "usage: kmodctl load module.kmc | unload [device|mouse]\n");
+            fprintf(stderr, "usage: kmodctl load module.kmc | unload [device|mouse|sound]\n");
             return 2;
         }
     }

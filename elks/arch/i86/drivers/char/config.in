@@ -53,5 +53,8 @@ mainmenu_option next_comment
 			fi
 		fi
 		bool 'Sound Blaster /dev/dsp driver'	CONFIG_CHAR_DEV_DSP	  n
+		if [ "$CONFIG_KMOD_CHAR" = "y" ] && [ "$CONFIG_CHAR_DEV_DSP" != "y" ]; then
+			bool '  Loadable Sound Blaster /dev/dsp transport' CONFIG_KMOD_DSP n
+		fi
 	fi
 endmenu

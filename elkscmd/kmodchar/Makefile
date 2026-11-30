@@ -9,6 +9,9 @@ all: hello.kmc kmodctl kmodtest vmouse-run
 ifeq ($(shell grep -x 'CONFIG_NO_PS2_MOUSE=y' "$(TOPDIR)/.config"),CONFIG_NO_PS2_MOUSE=y)
 install: vmaux.kmc
 endif
+ifeq ($(shell grep -x 'CONFIG_KMOD_DSP=y' "$(TOPDIR)/.config"),CONFIG_KMOD_DSP=y)
+install: sb220.kmc
+endif
 install: kmodctl vmouse-run hello.kmc vmkeys.kmc vmpmr.kmc lpt378.kmc lpt278.kmc
 	install -d $(DESTDIR)/bin $(DESTDIR)/lib/kmod
 	install -m 0755 kmodctl vmouse-run $(DESTDIR)/bin/
@@ -18,6 +21,10 @@ ifeq ($(shell grep -x 'CONFIG_KMOD_LPT=y' "$(TOPDIR)/.config"),CONFIG_KMOD_LPT=y
 endif
 ifeq ($(shell grep -x 'CONFIG_NO_PS2_MOUSE=y' "$(TOPDIR)/.config"),CONFIG_NO_PS2_MOUSE=y)
 	install -m 0644 vmaux.kmc $(DESTDIR)/lib/kmod/
+endif
+
+ifeq ($(shell grep -x 'CONFIG_KMOD_DSP=y' "$(TOPDIR)/.config"),CONFIG_KMOD_DSP=y)
+	install -m 0644 sb220.kmc $(DESTDIR)/lib/kmod/
 endif
 
 hello.o: hello.S
@@ -45,7 +52,24 @@ kmodtest: kmodtest.c ../../include/kmodchar.h
 	$(CC) $(CFLAGS) -o $@ $<
 
 clean:
-	$(RM) vmaux.o vmaux.kmc vmouse-run hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc lpt378.o lpt278.o lpt378.kmc lpt278.kmc modpair
+	$(RM) vmaux.o vmaux.kmc vmouse-run hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc lpt378.o lpt278.o lpt378.kmc lpt278.kmc modpair sb220.kmc sbplaytest sbtransport.o sbtransport.bin sbtransport-header.o
 
 vmouse-run: vmouse-run.c
 	$(CC) $(CFLAGS) -o $@ $<
+
+sbtransport.o: sbtransport.c ../../include/kmodchar.h ../../elks/include/arch/audio-sb.h ../../elks/include/arch/ports.h
+	$(CC) -I../../include -I../../elks/include -march=i8086 -mregparmcall -Os -fno-toplevel-reorder -ffreestanding -c -o $@ $<
+	test "$$(ia16-elf-nm -n $@ | awk '/ T sb_transport$$/ { print $$1 }')" = 00000000
+
+sbtransport.bin: sbtransport.o
+	ia16-elf-ld -T ../../elks/elks-raw.ld -o $@ $<
+	test "$$(wc -c < $@)" -le 640
+
+sbtransport-header.o: sbtransport-header.S sbtransport.bin ../../include/kmodchar.h
+	$(CC) -I../../include -march=i8086 -c -o $@ $<
+
+sb220.kmc: sbtransport-header.o
+	$(OBJCOPY) -O binary -j .text $< $@
+
+sbplaytest: sbplaytest.c ../../include/kmodchar.h
+	$(CC) $(CFLAGS) -I../../elks/include -o $@ $<

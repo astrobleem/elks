@@ -141,6 +141,20 @@ static int import_str(const struct ne_dll *n, unsigned off, char *out)
     return 0;
 }
 
+int ne_get_dependency(const struct ne_dll *n,unsigned i,char *name,unsigned cap)
+{
+    char buf[64];
+    unsigned k=0;
+    if (i>=n->nmod || import_str(n,u16(n->file,n->modref+2UL*i),buf))
+        return NE_FORMAT;
+    while (k<cap) {
+        if (!(name[k]=buf[k]))
+            return 0;
+        ++k;
+    }
+    return NE_FEATURE;
+}
+
 static unsigned getword(const struct ne_ops *v, unsigned seg, unsigned off)
 {
     return v->read(seg,off) | ((unsigned)v->read(seg,off+1)<<8);
@@ -274,11 +288,10 @@ void ne_unload_dll(struct ne_dll *n, const struct ne_ops *v)
     }
 }
 
-int ne_load_dll(struct ne_dll *n, ne_bytes f, uint32_t size,
-    const struct ne_ops *v)
+int ne_inspect(struct ne_dll *n, ne_bytes f, uint32_t size)
 {
     uint32_t h;
-    uint32_t p, j, first;
+    uint32_t p, first;
     unsigned i, align, flags, segs;
     int err=NE_FORMAT;
     memset(n,0,sizeof(*n));
@@ -290,7 +303,7 @@ int ne_load_dll(struct ne_dll *n, ne_bytes f, uint32_t size,
     h=n->base;
     if (u16(f,h)!=0x454e)
         return NE_FORMAT;
-    flags=u16(f,h+12);
+    n->flags=flags=u16(f,h+12);
     n->target=get(f,h+54);
     n->heap=u16(f,h+16);
     if (!(flags&0x8000) || (flags&0x286a) || n->target>2)
@@ -344,7 +357,21 @@ int ne_load_dll(struct ne_dll *n, ne_bytes f, uint32_t size,
         (n->initseg && ((n->segs[n->initseg-1].flags&1) ||
          n->initoff>=n->segs[n->initseg-1].size)))
         goto failed;
-    for (i=0;i<segs;++i) {
+    return 0;
+failed:
+    return err;
+}
+
+int ne_load_dll(struct ne_dll *n,ne_bytes f,uint32_t size,const struct ne_ops *v)
+{
+    uint32_t j;
+    unsigned i;
+    int err=ne_inspect(n,f,size);
+    if (err) {
+        n->nseg=0;
+        return err;
+    }
+    for (i=0;i<n->nseg;++i) {
         struct ne_segment_map *s=&n->segs[i];
         if (v->alloc(s->alloc,s->flags&1,&s->seg) || !s->seg) {
             err=NE_MEMORY;
@@ -353,10 +380,10 @@ int ne_load_dll(struct ne_dll *n, ne_bytes f, uint32_t size,
         for (j=0;j<s->alloc;++j)
             v->write(s->seg,(uint16_t)j,j<s->size?get(f,s->pos+j):0);
     }
-    for (i=0;i<segs;++i)
+    for (i=0;i<n->nseg;++i)
         if ((n->segs[i].flags&0x100) && (err=relocate(n,&n->segs[i],v)))
             goto failed;
-    if (n->target==2 && n->ds && (flags&1) &&
+    if (n->target==2 && n->ds && (n->flags&1) &&
         (err=bind_public_data(n,v)))
         goto failed;
     return 0;

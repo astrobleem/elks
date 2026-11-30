@@ -11,7 +11,7 @@
 #error NE driver prototype requires a real-mode IBM PC kernel
 #endif
 
-#define SLOT_COUNT 3
+#define SLOT_COUNT KMODNE_SLOTS
 struct library {
     struct ne_dll ne;
     segment_s *file, *segment[NE_SEG_LIMIT];
@@ -203,6 +203,8 @@ int kmod_ne_ioctl(unsigned int command,unsigned int arg)
     if (slot<0)
         return -ENOENT;
     m=&libs[slot];
+    if (command==KMODNE_QUERY)
+        return 0;
     if (command==KMODNE_UNLOAD) {
         for (i=0;i<SLOT_COUNT;++i)
             if (libs[i].loaded && (libs[i].depends & (1<<slot)))

@@ -479,7 +479,7 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
         return -EPERM;
     switch (cmd) {
 #ifdef CONFIG_KMOD_NE
-    case KMODNE_LOAD: case KMODNE_UNLOAD: case KMODNE_CALL:
+    case KMODNE_LOAD: case KMODNE_UNLOAD: case KMODNE_CALL: case KMODNE_QUERY:
         return kmod_ne_ioctl(cmd, arg);
 #endif
     case KMODCHAR_LOAD:

@@ -24,7 +24,7 @@ struct ne_dll {
     ne_bytes file;
     uint32_t size, base, entries, entries_end, resident, resident_end;
     uint32_t nonresident, nonresident_end, modref, imports, imports_end;
-    unsigned nseg, nmod, ds, initseg, initoff, target, heap;
+    unsigned nseg, nmod, ds, initseg, initoff, target, heap, flags;
     struct ne_segment_map segs[NE_SEG_LIMIT];
 };
 struct ne_ops {
@@ -36,6 +36,8 @@ struct ne_ops {
 };
 
 /* Keep the file buffer alive through lookup; its caller owns the buffer. */
+int ne_inspect(struct ne_dll *, ne_bytes, uint32_t);
+int ne_get_dependency(const struct ne_dll *, unsigned, char *, unsigned);
 int ne_load_dll(struct ne_dll *, ne_bytes, uint32_t, const struct ne_ops *);
 int ne_find_export(const struct ne_dll *, const char *, unsigned, struct ne_addr *);
 int ne_get_module_name(const struct ne_dll *, char *, unsigned);

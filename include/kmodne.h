@@ -4,6 +4,8 @@
 #define KMODNE_LOAD    0x6d10
 #define KMODNE_UNLOAD  0x6d11
 #define KMODNE_CALL    0x6d12
+#define KMODNE_QUERY   0x6d13
+#define KMODNE_SLOTS   3
 #define KMODNE_NAME    16
 #define KMODNE_SYMBOL  64
 #define KMODNE_MAX_IMAGE 32767

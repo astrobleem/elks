@@ -11,3 +11,4 @@ flags="-march=i8086 -melks-libc -mregparmcall -Os -Wall -Wextra"
 ia16-elf-gcc $flags -mno-callee-assume-ss-data-segment -c "$src/service.c" -o ne-service.o
 ia16-elf-gcc $flags -I"$top/include" "$top/elks/lib/ne-loader.c" "$src/check.c" "$src/call.S" ne-service.o -o necheck
 ia16-elf-gcc $flags -I"$top/include" "$src/kcheck.c" -o knecheck
+ia16-elf-gcc $flags -I"$top/include" "$top/elks/lib/ne-loader.c" "$src/knedll.c" -o knedll

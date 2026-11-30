@@ -88,3 +88,9 @@ dll("CONSUMER",Path("consumer.bin").read_bytes(),5,[("RUN",1),("VIEW",2)],
     syms["consumer_view"],["PROVIDER","ELKS"],
     [(3,1,syms["consumer_ord"],1,1),(3,2,syms["consumer_name"],1,"ADD"),
      (3,2,syms["consumer_host"],2,"INC")],"consumer.dll")
+
+# Known small fixtures for the native dependency transaction tests.
+consumer=Path("consumer.dll").read_bytes()
+assert consumer.count(b"PROVIDER")==1 and consumer.count(b"\x03ADD")==1
+Path("necycle.dll").write_bytes(consumer.replace(b"PROVIDER",b"CONSUMER"))
+Path("neroll.dll").write_bytes(consumer.replace(b"\x03ADD",b"\x03BAD"))

@@ -55,6 +55,29 @@ static unsigned int invoke(const char *mod,const char *symbol,unsigned int ordin
     return q.result;
 }
 
+static int is_loaded(const char *name)
+{
+    struct kmodne_request q;
+    memset(&q,0,sizeof(q));
+    strcpy(q.module,name);
+    if (!ioctl(ctl,KMODNE_QUERY,&q))
+        return 1;
+    check(errno==ENOENT,"query");
+    return 0;
+}
+static void auto_load(const char *path,unsigned int fail)
+{
+    pid_t child=fork();
+    int status;
+    check(child!=(pid_t)-1,"fork dependency loader");
+    if (!child) {
+        execl("/root/knedll","knedll","load",path,(char *)0);
+        _exit(127);
+    }
+    check(wait(&status)==child && WIFEXITED(status) &&
+        WEXITSTATUS(status)==fail,"knedll load outcome");
+}
+
 int main(void)
 {
     pid_t child;
@@ -118,6 +141,29 @@ int main(void)
     check(invoke("base","_Bump",0)==22,"Microsoft C provider's own state");
     unload("front",0);
     unload("base",0);
+    auto_load("/root/front.dll",0);
+    check(is_loaded("base") && is_loaded("front"),"automatic dependency");
+    check(invoke("front","_Run",0)==28,"automatic loaded dependencies run");
+    auto_load("/root/front.dll",0);
+    check(invoke("front",NULL,1)==63,"repeat load did not reset data");
+    unload("base",EBUSY);
+    unload("front",0);
+    unload("base",0);
+
+    auto_load("/root/wrong/consumer.dll",1);
+    check(!is_loaded("stock") && !is_loaded("provider") && !is_loaded("consumer"),
+        "misnamed file not published");
+    auto_load("/root/cycle/consumer.dll",1);
+    check(!is_loaded("consumer"),"cycle rejection");
+
+    auto_load("/root/rollback/consumer.dll",1);
+    check(!is_loaded("provider") && !is_loaded("consumer"),"rollback new dependency");
+    load("/root/provider.dll",0);
+    check(invoke("provider","ADD",0)==10,"pre-existing private data");
+    auto_load("/root/rollback/consumer.dll",1);
+    check(is_loaded("provider") && invoke("provider",NULL,1)==13 &&
+        !is_loaded("consumer"),"rollback preserved existing instance");
+    unload("provider",0);
     say("KERNEL NE PASS\n");
     return 0;
 }

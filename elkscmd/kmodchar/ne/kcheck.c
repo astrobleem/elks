@@ -219,6 +219,18 @@ int main(void)
     check(is_loaded("provider") && invoke("provider",NULL,1)==13 &&
         !is_loaded("consumer"),"rollback preserved existing instance");
     unload("provider",0);
+    if (!access("/root/wfront.dll",R_OK)) {
+        auto_load("/root/wfront.dll",0);
+        check(is_loaded("wbase") && is_loaded("wfront"),"Watcom dependency");
+        unload("wbase",EBUSY);
+        cli_call("wfront","_ByName","16\n");
+        cli_call("wfront","@2","30\n");
+        cli_call("wfront","@1","49\n");
+        check(invoke("wbase","_Bump",0)==21,"Watcom provider has its own DS");
+        unload("wfront",0);
+        unload("wbase",0);
+        say("KNE OPEN WATCOM PASS\n");
+    }
     verify_export_storage();
     say("KERNEL NE PASS\n");
     return 0;

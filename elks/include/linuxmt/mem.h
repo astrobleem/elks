@@ -13,6 +13,8 @@
 #define MEM_GETJIFFADDR 11
 #define MEM_GETSEGALL   12
 #define MEM_GETDMSG     13
+/* 14 and 15 were used by downstream platform-specific video queries. */
+#define MEM_GETGRAPHICS 16      /* Reserved real-mode video segment, or 0 */
 
 struct mem_usage {              /* all in Kbytes */
     unsigned int main_free;

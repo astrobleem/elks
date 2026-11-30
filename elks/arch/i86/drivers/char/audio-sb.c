@@ -897,16 +897,32 @@ static int FARPROC sb_queue_chunk(char *buf, unsigned int len)
     return 0;
 }
 
+#ifdef CONFIG_KMOD_DSP
+static addr_t SB_SETUP sb_alloc_bounce(void);
+#endif
+
 static int FARPROC sb_open_impl(struct inode *inode, struct file *file)
 {
-    if (!sb_present || !sb_bounce_seg)
+#ifdef CONFIG_KMOD_DSP
+    addr_t phys;
+#endif
+
+    if (!sb_present)
         return -ENODEV;
     if (MINOR(inode->i_rdev) != 0)
         return -ENODEV;
     if (sb_opened)
         return -EBUSY;
 
-#ifndef CONFIG_KMOD_DSP
+#ifdef CONFIG_KMOD_DSP
+    /* Reserve conventional DMA memory only while a file owns playback. */
+    phys = sb_alloc_bounce();
+    if (!phys)
+        return -ENOMEM;
+    sb_dma_addr_cache(phys);
+#else
+    if (!sb_bounce_seg)
+        return -ENODEV;
     /* something else may have moved the SB personality since we set it up */
     mad16_restore_profile();
 #endif
@@ -938,6 +954,12 @@ static void FARPROC sb_release_impl(struct inode *inode, struct file *file)
             (void)sb_wait_complete(sb_active_len);
         sb_halt();
     }
+#ifdef CONFIG_KMOD_DSP
+    /* Both drain paths mask DMA before returning. Keep the open pin until
+     * the buffer is freed so an unload cannot race a sleeping close. */
+    seg_put(sb_bounce_seg);
+    sb_bounce_seg = NULL;
+#endif
     sb_opened = 0;
 }
 
@@ -1304,7 +1326,6 @@ void INITPROC dsp_init(void)
 
 int FARPROC sb_attach_module(module_entry_t entry)
 {
-    addr_t phys;
     unsigned int flags, version;
     int error;
 
@@ -1340,11 +1361,6 @@ int FARPROC sb_attach_module(module_entry_t entry)
     sb_dma = KMOD_SB_DMA;
     sb_dma_cache();
     sb_rate_cache(8000);
-    phys = sb_alloc_bounce();
-    if (!phys)
-        return -ENOMEM;
-    sb_dma_addr_cache(phys);
-
     /*
      * Reserve the IRQ before card I/O, but keep its PIC input masked until
      * the initial DSP handshake finishes. No IRQ can enter an unset
@@ -1357,7 +1373,7 @@ int FARPROC sb_attach_module(module_entry_t entry)
         disable_irq(sb_irq_line);
     restore_flags(flags);
     if (error)
-        goto out_free;
+        return error;
 
     sb_module_io = entry;
     version = entry(KMOD_SB_PROBE);
@@ -1379,9 +1395,6 @@ out_irq:
     sb_dsp_irq_ack();
     free_irq(sb_irq_line);
     sb_module_io = NULL;
-out_free:
-    seg_put(sb_bounce_seg);
-    sb_bounce_seg = NULL;
     return error;
 }
 
@@ -1406,8 +1419,6 @@ int FARPROC sb_detach_module(void)
     sb_dsp_irq_ack();            /* service the card before detaching callback */
     free_irq(sb_irq_line);       /* remains masked; no callback reaches text */
     sb_module_io = NULL;
-    seg_put(sb_bounce_seg);
-    sb_bounce_seg = NULL;
     return 0;
 }
 #endif

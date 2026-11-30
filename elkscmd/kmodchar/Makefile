@@ -12,6 +12,9 @@ endif
 ifeq ($(shell grep -x 'CONFIG_KMOD_DSP=y' "$(TOPDIR)/.config"),CONFIG_KMOD_DSP=y)
 install: sb220.kmc
 endif
+ifeq ($(shell grep -x 'CONFIG_ARCH_PC98=y' "$(TOPDIR)/.config"),CONFIG_ARCH_PC98=y)
+install: pc98beep.kmc
+endif
 install: kmodctl vmouse-run hello.kmc vmkeys.kmc vmpmr.kmc lpt378.kmc lpt278.kmc
 	install -d $(DESTDIR)/bin $(DESTDIR)/lib/kmod
 	install -m 0755 kmodctl vmouse-run $(DESTDIR)/bin/
@@ -26,6 +29,15 @@ endif
 ifeq ($(shell grep -x 'CONFIG_KMOD_DSP=y' "$(TOPDIR)/.config"),CONFIG_KMOD_DSP=y)
 	install -m 0644 sb220.kmc $(DESTDIR)/lib/kmod/
 endif
+ifeq ($(shell grep -x 'CONFIG_ARCH_PC98=y' "$(TOPDIR)/.config"),CONFIG_ARCH_PC98=y)
+	install -m 0644 pc98beep.kmc $(DESTDIR)/lib/kmod/
+endif
+
+pc98beep.o: pc98beep.S ../../include/kmodchar.h
+	$(CC) -I../../include -march=i8086 -c -o $@ $<
+
+pc98beep.kmc: pc98beep.o
+	$(OBJCOPY) -O binary -j .text $< $@
 
 hello.o: hello.S
 	$(CC) -march=i8086 -c -o $@ $<
@@ -52,7 +64,7 @@ kmodtest: kmodtest.c ../../include/kmodchar.h
 	$(CC) $(CFLAGS) -o $@ $<
 
 clean:
-	$(RM) vmaux.o vmaux.kmc vmouse-run hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc lpt378.o lpt278.o lpt378.kmc lpt278.kmc modpair sb220.kmc sbplaytest sbtransport.o sbtransport.bin sbtransport-header.o
+	$(RM) pc98beep.o pc98beep.kmc vmaux.o vmaux.kmc vmouse-run hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc lpt378.o lpt278.o lpt378.kmc lpt278.kmc modpair sb220.kmc sbplaytest sbtransport.o sbtransport.bin sbtransport-header.o
 
 vmouse-run: vmouse-run.c
 	$(CC) $(CFLAGS) -o $@ $<

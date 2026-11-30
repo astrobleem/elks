@@ -45,7 +45,6 @@ struct msdos_sb_info { /* space in struct super_block is 28 bytes */
 #endif
 
 #ifdef CONFIG_FS_DEV
-#define DEVDIR_SIZE             53              /* # entries in FAT device table */
 #define DEVINO_BASE             0xFFFFFF00UL    /* faked base of /dev inode numbers */
 
 struct msdos_devdir_entry {
@@ -54,7 +53,8 @@ struct msdos_devdir_entry {
     kdev_t  rdev;
 };
 
-extern struct msdos_devdir_entry devnods[DEVDIR_SIZE];
+extern const struct msdos_devdir_entry devnods[];
+extern const unsigned int devnods_count;
 #endif
 
 #endif

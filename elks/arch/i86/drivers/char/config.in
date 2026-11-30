@@ -44,6 +44,10 @@ mainmenu_option next_comment
 		bool 'Omit built-in PS/2 mouse driver' CONFIG_NO_PS2_MOUSE n
 		if [ "$CONFIG_286_PMODE" != "y" ] && [ "$CONFIG_ROMCODE" != "y" ]; then
 			bool 'Experimental real-mode loadable character module' CONFIG_KMOD_CHAR n
+			if [ "$CONFIG_KMOD_CHAR" = "y" ]; then
+				bool '  Experimental stateful callback probe' CONFIG_KMOD_STATEFUL n
+				bool '  Experimental real-mode NE DLL loader' CONFIG_KMOD_NE n
+			fi
 			if [ "$CONFIG_KMOD_CHAR" = "y" ] && [ "$CONFIG_CHAR_DEV_LP" != "y" ]; then
 				bool '  Loadable polling parallel printer' CONFIG_KMOD_LPT n
 			fi

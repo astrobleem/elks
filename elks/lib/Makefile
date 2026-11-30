@@ -36,11 +36,16 @@ include $(BASEDIR)/Makefile-rules
 # Objects to compile.
 
 OBJS  = chqueue.o string.o list.o heap.o hexdump.o
+ifdef CONFIG_KMOD_NE
+OBJS += ne-loader.o
+endif
 
 #########################################################################
 # Commands:
 
 all:	lib.a
+
+ne-loader.o: ../../include/kmodne_internal.h
 
 lib.a:	$(OBJS)
 	$(AR) rcs lib.a $(OBJS)

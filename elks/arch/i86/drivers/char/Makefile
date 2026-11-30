@@ -45,6 +45,9 @@ OBJS += audio-sb.o audio-mad.o              # CONFIG_AUDIO_SB
 ifdef CONFIG_KMOD_CHAR
 OBJS += kmodchar.o
 endif
+ifdef CONFIG_KMOD_NE
+OBJS += kmodne.o ne-gate.o
+endif
 
 #
 # Platform-dependent console, keyboard and serial

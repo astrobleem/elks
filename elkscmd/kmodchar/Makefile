@@ -57,13 +57,13 @@ clean:
 vmouse-run: vmouse-run.c
 	$(CC) $(CFLAGS) -o $@ $<
 
-sbtransport.o: sbtransport.c ../../include/kmodchar.h
-	$(CC) -I../../include -march=i8086 -Os -fno-toplevel-reorder -ffreestanding -c -o $@ $<
+sbtransport.o: sbtransport.c ../../include/kmodchar.h ../../elks/include/arch/audio-sb.h ../../elks/include/arch/ports.h
+	$(CC) -I../../include -I../../elks/include -march=i8086 -mregparmcall -Os -fno-toplevel-reorder -ffreestanding -c -o $@ $<
 	test "$$(ia16-elf-nm -n $@ | awk '/ T sb_transport$$/ { print $$1 }')" = 00000000
 
 sbtransport.bin: sbtransport.o
 	ia16-elf-ld -T ../../elks/elks-raw.ld -o $@ $<
-	test "$$(wc -c < $@)" -le 512
+	test "$$(wc -c < $@)" -le 640
 
 sbtransport-header.o: sbtransport-header.S sbtransport.bin ../../include/kmodchar.h
 	$(CC) -I../../include -march=i8086 -c -o $@ $<

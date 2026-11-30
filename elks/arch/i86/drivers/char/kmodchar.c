@@ -154,7 +154,7 @@ static int mouse_select(struct inode *inode, struct file *file, int type)
 
 #ifdef CONFIG_KMOD_DSP
 static segment_s *sound_text;
-int FARPROC sb_attach_module(module_entry_t entry);
+int FARPROC sb_attach_module(sb_module_entry_t entry);
 int FARPROC sb_detach_module(void);
 #endif
 #ifdef CONFIG_KMOD_LPT
@@ -229,7 +229,7 @@ static int load_module(void *user_arg)
     output = read_word(header + 8);
     if (size != bytes - KMODCHAR_HEADER_LEN || entry >= size)
         return -EINVAL;
-    if (header[3] != '4' && size > 512)
+    if (header[3] != '4' && size > (header[3] == '5' ? KMOD_SB_MAX_CODE : 512))
         return -EINVAL;
     switch (header[3]) {
 #ifdef KMOD_MOUSE_STREAM
@@ -297,7 +297,7 @@ static int load_module(void *user_arg)
 #endif
 #ifdef CONFIG_KMOD_DSP
     if (header[3] == '5') {
-        error = sb_attach_module((module_entry_t)_MK_FP(text->base, entry));
+        error = sb_attach_module((sb_module_entry_t)_MK_FP(text->base, entry));
         if (error) {
             seg_put(text);
             return error;

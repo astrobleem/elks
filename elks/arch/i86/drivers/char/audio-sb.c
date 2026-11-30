@@ -62,7 +62,7 @@
 #ifdef CONFIG_KMOD_DSP
 #include <kmodchar.h>
 #define SB_SETUP FARPROC
-static module_entry_t sb_module_io;
+static sb_module_entry_t sb_module_io;
 static unsigned char sb_module_fops_ready;
 #else
 #define SB_SETUP INITPROC
@@ -254,7 +254,7 @@ static int FARPROC dsp_cmd(unsigned char v)
     jiff_t deadline = jiffies() + (HZ / 10) + 1;
     int rc;
     do {
-        rc = sb_module_io(KMOD_SB_TRY_WRITE | v);
+        rc = sb_module_io(KMOD_SB_TRY_WRITE | v, 0);
         if (rc == 0)
             return 0;
         if (rc != -1)
@@ -385,6 +385,9 @@ static void FARPROC sb_dma_stop(void)
 
 static int FARPROC sb_dsp_start(unsigned int len)
 {
+#ifdef CONFIG_KMOD_DSP
+    return sb_module_io(KMOD_SB_START_SINGLE | sb_timeconst, len) ? -EIO : 0;
+#else
     unsigned int n = len - 1U;
 
     /*
@@ -408,6 +411,7 @@ static int FARPROC sb_dsp_start(unsigned int len)
         dsp_cmd((unsigned char)(n >> 8)) < 0)
         return -EIO;
     return 0;
+#endif
 }
 
 static void FARPROC sb_idle(void)
@@ -469,6 +473,11 @@ static void FARPROC sb_dma_program_auto(void)
  */
 static int FARPROC sb_ai_start(void)
 {
+#ifdef CONFIG_KMOD_DSP
+    sb_dma_program_auto();
+    if (sb_module_io(KMOD_SB_START_AUTO | sb_timeconst, SB_BOUNCE))
+        return -EIO;
+#else
     unsigned int blk = SB_BOUNCE - 1U;
 
     sb_dma_program_auto();
@@ -481,6 +490,7 @@ static int FARPROC sb_ai_start(void)
     if (dsp_cmd(DSP_DMA_OUT_8AI) < 0)
         return -EIO;
     (void)dsp_cmd(DSP_SPEAKER_ON);
+#endif
     sb_ai_active = 1;
     return 0;
 }
@@ -652,7 +662,7 @@ static void FARPROC sb_mixer_apply(unsigned int op)
             op |= KMOD_SB_MIX_BYPASS;
         if (sb_dsp_ver_major >= 4)
             op |= KMOD_SB_MIX_SB16;
-        (void)sb_module_io(op);
+        (void)sb_module_io(op, 0);
     }
 }
 
@@ -765,7 +775,7 @@ static void sb_dsp_irq_ack(void)
 {
 #ifdef CONFIG_KMOD_DSP
     if (sb_module_io)
-        (void)sb_module_io(KMOD_SB_ACK);
+        (void)sb_module_io(KMOD_SB_ACK, 0);
 #else
     unsigned int n = 0;
 
@@ -1324,7 +1334,7 @@ void INITPROC dsp_init(void)
         sb_module_fops_ready = 1;
 }
 
-int FARPROC sb_attach_module(module_entry_t entry)
+int FARPROC sb_attach_module(sb_module_entry_t entry)
 {
     unsigned int flags, version;
     int error;
@@ -1376,7 +1386,7 @@ int FARPROC sb_attach_module(module_entry_t entry)
         return error;
 
     sb_module_io = entry;
-    version = entry(KMOD_SB_PROBE);
+    version = entry(KMOD_SB_PROBE, 0);
     if (!(version >> 8)) {
         error = -ENODEV;
         goto out_irq;

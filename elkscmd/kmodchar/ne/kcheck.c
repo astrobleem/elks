@@ -103,6 +103,21 @@ int main(void)
     load("/root/init.dll",0);
     check(invoke("init",NULL,1)==11,"LibEntry ran on reload");
     unload("init",0);
+    /* Explicit _loadds is the control: the compiler already reloads DS.
+     * Reset both libraries before testing the ordinary /Gw prologue. */
+    load("/root/base.dll",0);
+    load("/root/front.dll",0);
+    check(invoke("front","_RunExplicit",0)==16,"explicit Microsoft C _loadds control");
+    say("KNE EXPLICIT DS PASS\n");
+    unload("front",0);
+    unload("base",0);
+    load("/root/base.dll",0);
+    load("/root/front.dll",0);
+    check(invoke("front","_Run",0)==28,"Microsoft C DLL-to-DLL DS");
+    check(invoke("front",NULL,1)==63,"Microsoft C independent data across calls");
+    check(invoke("base","_Bump",0)==22,"Microsoft C provider's own state");
+    unload("front",0);
+    unload("base",0);
     say("KERNEL NE PASS\n");
     return 0;
 }

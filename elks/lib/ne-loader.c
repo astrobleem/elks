@@ -223,6 +223,48 @@ static int relocate(const struct ne_dll *n, const struct ne_segment_map *s,
     return 0;
 }
 
+/* Win16's exported public-data entries can contain a three-byte placeholder
+ * used by stock C compilers to request the DLL's automatic data segment.
+ * Bind it in the loaded image; raw DLL-to-DLL far calls do not pass our gate.
+ * Leave ordinary code and explicit DGROUP-loading prologues unchanged. */
+static int bind_public_data(const struct ne_dll *n,const struct ne_ops *v)
+{
+    uint32_t p=n->entries;
+    const struct ne_segment_map *ds=&n->segs[n->ds-1];
+
+    while (p<n->entries_end) {
+        unsigned k, count=get(n->file,p++), kind, width;
+        if (!count)
+            return 0;
+        if (p>=n->entries_end)
+            return NE_FORMAT;
+        kind=get(n->file,p++);
+        width=kind==255 ? 6 : kind ? 3 : 0;
+        if (!span(p,(uint32_t)count*width,n->entries_end))
+            return NE_FORMAT;
+        for (k=0;kind && k<count;++k,p+=width) {
+            unsigned idx, off, prefix;
+            const struct ne_segment_map *seg;
+            if (!(get(n->file,p)&2))
+                continue;
+            idx=kind==255?get(n->file,p+3):kind;
+            off=u16(n->file,p+(kind==255?4:1));
+            if (!idx || idx>n->nseg)
+                return NE_FORMAT;
+            seg=&n->segs[idx-1];
+            if ((seg->flags&1) || !span(off,3,seg->size) ||
+                v->read(seg->seg,off+2)!=0x90)
+                continue;
+            prefix=getword(v,seg->seg,off);
+            if (prefix!=0x581e && prefix!=0xd88c)
+                continue;
+            v->write(seg->seg,off,0xb8);
+            setword(v,seg->seg,off+1,ds->seg);
+        }
+    }
+    return NE_FORMAT;
+}
+
 void ne_unload_dll(struct ne_dll *n, const struct ne_ops *v)
 {
     while (n->nseg) {
@@ -314,6 +356,9 @@ int ne_load_dll(struct ne_dll *n, ne_bytes f, uint32_t size,
     for (i=0;i<segs;++i)
         if ((n->segs[i].flags&0x100) && (err=relocate(n,&n->segs[i],v)))
             goto failed;
+    if (n->target==2 && n->ds && (flags&1) &&
+        (err=bind_public_data(n,v)))
+        goto failed;
     return 0;
 failed:
     ne_unload_dll(n,v);

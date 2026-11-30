@@ -11,6 +11,7 @@ rom: .word 0
 epoch: .byte 0
 pos: .byte 4
 extra: .byte 0
+last_buttons: .byte 0
 bytes: .space 4
 desc:
   .byte 'P','M','R','1',1,16,0x20,0x0e,64,0,1,0,0,0,0,0
@@ -79,7 +80,39 @@ acquire:
   movb %es:0x0e28(%bx),%al
   movb %es:0x0e29(%bx),%ah
   movb %es:0x0e2a(%bx),%dl
-  /* Recheck this lease before acknowledging the packet. */
+  incb %ch
+  andb $15,%ch
+  /* Collapse an already-queued motion burst into fewer serial reads.
+     Keep wheel and button edges in their original packet and position. */
+  testb $0xf0,%dl
+  jnz check_lease
+  cmpb %cs:last_buttons-text_start,%dl
+  jne check_lease
+  movb $7,%dh
+batch_motion:
+  cmpb %cl,%ch
+  je check_lease
+  xorw %bx,%bx
+  movb %ch,%bl
+  movw %bx,%si
+  shlw $1,%bx
+  addw %si,%bx
+  cmpb %dl,%es:0x0e2a(%bx)
+  jne check_lease
+  movw %ax,%si
+  addb %es:0x0e28(%bx),%al
+  jo undo_motion
+  addb %es:0x0e29(%bx),%ah
+  jo undo_motion
+  incb %ch
+  andb $15,%ch
+  decb %dh
+  jnz batch_motion
+  jmp check_lease
+undo_motion:
+  movw %si,%ax
+check_lease:
+  /* Recheck this lease before acknowledging any of the packets. */
   pushw %ax
   call validate
   popw %ax
@@ -89,9 +122,10 @@ acquire:
   jne invalid
   cmpb $3,%es:0x0e24
   jne invalid
-  incb %ch
-  andb $15,%ch
   movb %ch,%es:0x0e26
+  movb %dl,%bl
+  andb $7,%bl
+  movb %bl,%cs:last_buttons-text_start
   movb %al,%bl
   movb %ah,%bh
   andw $0x3f3f,%ax
@@ -243,6 +277,7 @@ found_pmr:
   jne fail
   movb $4,%cs:pos-text_start
   movb $0,%cs:extra-text_start
+  movb $0,%cs:last_buttons-text_start
   movb $2,%es:0x0e27
   xorw %ax,%ax
   ret

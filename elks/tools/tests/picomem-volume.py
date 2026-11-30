@@ -34,7 +34,7 @@ def run(archive):
         @IO
         def io_fn(slot, sector, writing, ptr):
             calls.append((slot, sector, writing))
-            if fail or slot >= len(drives) or sector >= len(tables[slot])//512:
+            if sector in fail or -1 in fail or slot >= len(drives) or sector >= len(tables[slot])//512:
                 return 0
             drives[slot].seek(512*sector)
             if writing:
@@ -76,8 +76,29 @@ def run(archive):
         assert op(1,1)
         for k in range(3):
             assert sector(start+k,0) and bytes(work)==bytes(((k*3+i)&255) for i in range(512))
+        # Old ELKS may flush an older FAT2 cache block after updating FAT1.
+        # Change first, middle, and last sectors of both FATs on disposable
+        # copies, then check the entirety of both disks after reopening.
+        for k in (0,15,30):
+            data = bytes((i+k+7) & 255 for i in range(512))
+            work[:] = data
+            assert sector(2+k,1)
+            for rel in (2+k,33+k):
+                at=(v.first+rel)*512; ref[at:at+512]=data
+            work[:] = bytes([0x5a])*512
+            c=len(calls)
+            assert sector(33+k,1) and len(calls)==c
+        drives[1]=io.BytesIO(drives[1].getvalue())
+        assert op(1,1) and drives[0].getvalue()==tables[0] and drives[1].getvalue()==ref
+        for k in range(31):
+            assert sector(2+k,0); data=bytes(work)
+            assert sector(33+k,0) and bytes(work)==data
+        fail.append(v.first+33)
+        assert not sector(2,1) and not v.count
+        fail.clear()
+        assert op(1,1)
         # Absent I/O/failed command closes the volume and cannot be retried.
-        fail.append(True); assert not sector(7967,1)
+        fail.append(-1); assert not sector(7967,1)
         c=len(calls); assert not sector(1,0) and len(calls)==c
         fail.clear()
         for offset, write_expected, mounts in [
@@ -90,6 +111,6 @@ def run(archive):
             assert not sector(100,1)
         drives[1]=io.BytesIO(tables[1])
         assert not op(1,1,8062) and not sector(1,1)
-        print("PASS: hardware-test image pair, FAT16 probe, read-only boot/foreign disks, bounds, 3-sector write/reopen/read, I/O-failure shutdown")
+        print("PASS: hardware-test image pair, FAT16 probe, read-only boot/foreign disks, bounds, 3-sector write/reopen/read, both FATs match after stale secondary writes, partial-mirror I/O-failure shutdown")
 if __name__=='__main__':
     run(Path(sys.argv[1]))

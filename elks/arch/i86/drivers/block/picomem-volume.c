@@ -83,7 +83,16 @@ int pmd_sector(struct pmd_volume *v, pmd_lba relative, int write,
 {
     pmd_lba lba;
     if (!pmd_address(v, relative, 1, write, &lba)) return 0;
-    if (io(v->slot, lba, write, buf)) return 1;
+    /* The historical scratch image has FAT1 at +2..32 and FAT2 at
+     * +33..63. FAT1 is authoritative, including when a stale second-copy
+     * sector is flushed later by the filesystem cache. Only writable
+     * volumes whose complete identity and geometry matched can get here.
+     * A power loss between the two physical writes is not atomic. */
+    if (write && relative >= 33 && relative < 64) return 1;
+    if (io(v->slot, lba, write, buf)) {
+        if (!write || relative < 2 || relative >= 33 ||
+            io(v->slot, lba + 31, 1, buf)) return 1;
+    }
     /* Never retry a write with unknown completion. Explicit reprobe required. */
     v->count = v->writable = 0;
     return 0;

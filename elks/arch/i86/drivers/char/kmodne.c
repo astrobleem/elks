@@ -185,29 +185,45 @@ static void compact_exports(struct library *m)
     n->nmod=0;  /* The import table is no longer available. */
 }
 
-static int load_ne(unsigned int arg)
+static int load_ne(unsigned int command,unsigned int arg)
 {
-    struct kmodne_upload u;
     struct library *m;
+    unsigned int bytes, srcseg, srcoff;
     int slot, rc;
-    if (verified_memcpy_fromfs(&u,(void *)arg,sizeof(u)))
-        return -EFAULT;
-    if (u.bytes<64 || u.bytes>KMODNE_MAX_IMAGE)
-        return -EINVAL;
-    if ((unsigned int)u.data>0xffffU-u.bytes ||
-        verify_area(VERIFY_READ,(void *)u.data,u.bytes))
-        return -EFAULT;
+    if (command==KMODNE_LOAD_FAR) {
+        struct kmodne_far_upload u;
+        if (verified_memcpy_fromfs(&u,(void *)arg,sizeof(u)))
+            return -EFAULT;
+        bytes=u.bytes;
+        srcseg=u.segment;
+        srcoff=0;
+        if (bytes<64 || bytes>KMODNE_MAX_IMAGE)
+            return -EINVAL;
+        if (!seg_verify_area(current->pid,srcseg,bytes))
+            return -EFAULT;
+    } else {
+        struct kmodne_upload u;
+        if (verified_memcpy_fromfs(&u,(void *)arg,sizeof(u)))
+            return -EFAULT;
+        bytes=u.bytes;
+        srcseg=current->t_regs.ds;
+        srcoff=(unsigned int)u.data;
+        if (bytes<64 || bytes>KMODNE_MAX_IMAGE)
+            return -EINVAL;
+        if (srcoff>0xffffU-bytes || verify_area(VERIFY_READ,(void *)srcoff,bytes))
+            return -EFAULT;
+    }
     for (slot=0;slot<SLOT_COUNT && libs[slot].loaded;++slot)
         ;
     if (slot==SLOT_COUNT)
         return -ENOSPC;
     m=&libs[slot];
-    m->file=seg_alloc((u.bytes+15)>>4,SEG_FLAG_KMOD);
+    m->file=seg_alloc((bytes+15)>>4,SEG_FLAG_KMOD);
     if (!m->file)
         return -ENOMEM;
-    fmemcpyb(0,m->file->base,(void *)u.data,current->t_regs.ds,u.bytes);
+    fmemcpyb(0,m->file->base,(void *)srcoff,srcseg,bytes);
     building=m;
-    rc=ne_load_dll(&m->ne,(ne_bytes)_MK_FP(m->file->base,0),u.bytes,&ops);
+    rc=ne_load_dll(&m->ne,(ne_bytes)_MK_FP(m->file->base,0),bytes,&ops);
     building=NULL;
     if (!rc && (ne_get_module_name(&m->ne,m->name,sizeof(m->name)) ||
         (m->ne.initseg && (m->ne.target!=2 || m->ne.heap || !m->ne.ds))))
@@ -288,8 +304,8 @@ int kmod_ne_ioctl(unsigned int command,unsigned int arg)
     struct ne_addr entry,wep;
     if (executing || building)
         return -EBUSY;
-    if (command==KMODNE_LOAD)
-        return load_ne(arg);
+    if (command==KMODNE_LOAD || command==KMODNE_LOAD_FAR)
+        return load_ne(command,arg);
     if (verified_memcpy_fromfs(&q,(void *)arg,sizeof(q)))
         return -EFAULT;
     if (!has_nul(q.module,sizeof(q.module)) || !has_nul(q.symbol,sizeof(q.symbol)))

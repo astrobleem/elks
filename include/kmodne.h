@@ -7,6 +7,7 @@
 #define KMODNE_QUERY   0x6d13
 #define KMODNE_LPT_ATTACH  0x6d14
 #define KMODNE_LPT_DETACH  0x6d15
+#define KMODNE_LOAD_FAR    0x6d16
 #define KMODNE_SLOTS   3
 #define KMODNE_NAME    16
 #define KMODNE_SYMBOL  64
@@ -17,6 +18,10 @@
 struct kmodne_upload {
     unsigned int bytes;
     const void *data;
+};
+/* Stage at offset zero of an fmemalloc segment owned by the caller. */
+struct kmodne_far_upload {
+    unsigned int bytes, segment;
 };
 struct kmodne_request {
     char module[KMODNE_NAME];

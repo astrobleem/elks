@@ -1,10 +1,12 @@
 /* Explicit loader for trusted NE libraries. Search only beside the top DLL. */
 #include <errno.h>
 #include <fcntl.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <kmodne.h>
 #include <kmodne_internal.h>
 
@@ -17,7 +19,6 @@ struct node {
 static struct node chain[KMODNE_SLOTS];
 static char added[KMODNE_SLOTS][KMODNE_NAME], directory[PATH_CAP];
 static unsigned nadded;
-static unsigned char file[KMODNE_MAX_IMAGE];
 static struct ne_dll info;
 static int ctl;
 
@@ -55,45 +56,75 @@ static int query(unsigned int op,const char *name)
     return ioctl(ctl,op,&q);
 }
 
-static int read_image(const char *path,struct node *n)
+static int read_image(const char *path,struct node *n,unsigned int *keep)
 {
-    unsigned i, total=0;
-    int fd=open(path,O_RDONLY), r;
-    unsigned char last;
+    unsigned int i, total=0, len;
+    unsigned short seg=0;
+    int fd=open(path,O_RDONLY), r, err;
+    struct stat st;
+    unsigned char chunk[256];
+    unsigned char NE_FAR *file;
     if (fd<0)
         return -1;
-    while (total<sizeof(file)) {
-        unsigned want=sizeof(file)-total;
-        if (want>2048) want=2048;
-        r=read(fd,file+total,want);
-        if (r<=0)
-            break;
+    if (fstat(fd,&st))
+        goto fail;
+    if (!S_ISREG(st.st_mode) || st.st_size<64) {
+        errno=ENOEXEC;
+        goto fail;
+    }
+    if (st.st_size>KMODNE_MAX_IMAGE) {
+        errno=EFBIG;
+        goto fail;
+    }
+    len=st.st_size;
+    if (_fmemalloc((len+15)>>4,&seg))
+        goto fail;
+    file=(unsigned char NE_FAR *)((uint32_t)seg<<16);
+    while (total<len) {
+        unsigned int want=len-total;
+        if (want>sizeof(chunk))
+            want=sizeof(chunk);
+        r=read(fd,chunk,want);
+        if (r<0 && errno==EINTR)
+            continue;
+        if (r<=0) {
+            if (!r)
+                errno=ENOEXEC;
+            goto fail;
+        }
+        for (i=0;i<(unsigned int)r;++i)
+            file[total+i]=chunk[i];
         total+=r;
     }
-    if (total==sizeof(file)) {
-        r=read(fd,&last,1);
-        if (r>0) {
-            close(fd);
+    do { r=read(fd,chunk,1); } while (r<0 && errno==EINTR);
+    if (r) {
+        if (r>0)
             errno=EFBIG;
-            return -1;
-        }
+        goto fail;
     }
-    close(fd);
-    if (r<0)
-        return -1;
-    if (ne_inspect(&info,file,total) || info.nmod>MAX_REFS ||
-        ne_get_module_name(&info,n->name,sizeof(n->name)) || !safe_name(n->name)) {
-        errno=ENOEXEC;
-        return -1;
-    }
+    if (ne_inspect(&info,file,len) || info.nmod>MAX_REFS ||
+        ne_get_module_name(&info,n->name,sizeof(n->name)) || !safe_name(n->name))
+        goto notexec;
     n->refs=info.nmod;
     for (i=0;i<n->refs;++i)
         if (ne_get_dependency(&info,i,n->ref[i],sizeof(n->ref[i])) ||
-            !safe_name(n->ref[i])) {
-            errno=ENOEXEC;
-            return -1;
-        }
-    return total;
+            !safe_name(n->ref[i]))
+            goto notexec;
+    close(fd);
+    if (keep)
+        *keep=seg;
+    else
+        _fmemfree(seg);
+    return len;
+notexec:
+    errno=ENOEXEC;
+fail:
+    err=errno;
+    if (seg)
+        _fmemfree(seg);
+    close(fd);
+    errno=err;
+    return -1;
 }
 
 static int load_node(const char *path,const char *want,unsigned depth);
@@ -133,15 +164,15 @@ static int dependency(const char *name,unsigned int depth)
 static int load_node(const char *path,const char *want,unsigned int depth)
 {
     struct node *n, again;
-    struct kmodne_upload upload;
-    unsigned i;
-    int len;
+    struct kmodne_far_upload upload;
+    unsigned i, seg;
+    int len, err;
     if (depth>=KMODNE_SLOTS) {
         errno=ELOOP;
         return -1;
     }
     n=&chain[depth];
-    len=read_image(path,n);
+    len=read_image(path,n,NULL);
     if (len<0)
         return -1;
     if ((want && !eq(want,n->name)) || eq(n->name,"ELKS")) {
@@ -165,25 +196,29 @@ static int load_node(const char *path,const char *want,unsigned int depth)
         errno=ENOSPC;
         return -1;
     }
-    /* Re-read after recursive calls used the single shared near buffer. */
-    len=read_image(path,&again);
+    /* Re-read after dependency resolution, without pinning a parent image. */
+    len=read_image(path,&again,&seg);
     if (len<0)
         return -1;
-    if (!eq(n->name,again.name) || n->refs!=again.refs) {
-        errno=ENOEXEC;
+    if (!eq(n->name,again.name) || n->refs!=again.refs)
+        goto mismatch;
+    for (i=0;i<n->refs;++i)
+        if (!eq(n->ref[i],again.ref[i]))
+            goto mismatch;
+    upload.bytes=len;
+    upload.segment=seg;
+    err=ioctl(ctl,KMODNE_LOAD_FAR,&upload) ? errno : 0;
+    _fmemfree(seg);
+    if (err) {
+        errno=err;
         return -1;
     }
-    for (i=0;i<n->refs;++i)
-        if (!eq(n->ref[i],again.ref[i])) {
-            errno=ENOEXEC;
-            return -1;
-        }
-    upload.bytes=len;
-    upload.data=file;
-    if (ioctl(ctl,KMODNE_LOAD,&upload))
-        return -1;
     strcpy(added[nadded++],n->name);
     return 0;
+mismatch:
+    _fmemfree(seg);
+    errno=ENOEXEC;
+    return -1;
 }
 
 static int call_export(const char *name,const char *selector)

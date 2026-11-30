@@ -13,3 +13,4 @@ ia16-elf-gcc $flags -I"$top/include" "$top/elks/lib/ne-loader.c" "$src/check.c" 
 ia16-elf-gcc $flags -I"$top/include" "$src/kcheck.c" -o knecheck
 ia16-elf-gcc $flags -I"$top/include" "$top/elks/lib/ne-loader.c" "$src/knedll.c" -o knedll
 ia16-elf-gcc $flags -I"$top/include" "$src/lptcheck.c" -o lpnecheck
+ia16-elf-gcc $flags -I"$top/include" "$src/stagecheck.c" -o nestage

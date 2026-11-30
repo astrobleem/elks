@@ -72,8 +72,8 @@ int pmd_address(const struct pmd_volume *v, pmd_lba relative,
 {
     if (!count || relative >= v->count || count > v->count - relative)
         return 0;
-    /* DOS FAT16 has no writable state in the volume boot sector. */
-    if (writing && (!v->writable || v->slot != 1 || !relative))
+    /* The disposable image reserves two sectors before its first FAT. */
+    if (writing && (!v->writable || v->slot != 1 || relative < 2))
         return 0;
     *absolute = v->first + relative;
     return 1;

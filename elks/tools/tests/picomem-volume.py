@@ -62,7 +62,7 @@ def run(archive):
         for l,n in [(8000,1),(7999,2),(0xffffffff,2),(7999,0xffff),(4,0)]:
             assert not addr(l,n,1)[0]
         c = len(calls)
-        assert not sector(0,1) and not sector(8000,1) and len(calls)==c
+        assert not sector(0,1) and not sector(1,1) and not sector(8000,1) and len(calls)==c
         # Touch nonmetadata, sacrificial sectors only. Verify byte range and
         # isolation of both images, then discard the copies.
         start = 7967

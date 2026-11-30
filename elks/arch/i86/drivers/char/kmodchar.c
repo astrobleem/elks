@@ -1,6 +1,7 @@
 #include <linuxmt/config.h>
 #include <linuxmt/errno.h>
 #include <linuxmt/fs.h>
+#include <linuxmt/fcntl.h>
 #include <linuxmt/init.h>
 #include <linuxmt/memory.h>
 #include <linuxmt/mm.h>
@@ -8,6 +9,7 @@
 #include <kmodchar.h>
 
 #include <arch/irq.h>
+#include <arch/io.h>
 #include <linuxmt/timer.h>
 #if defined(CONFIG_ARCH_IBMPC) && defined(CONFIG_ASYNCIO)
 #include <linuxmt/termios.h>
@@ -61,6 +63,118 @@ static int stateful_read_byte(unsigned int off)
         (const unsigned char __far *)_MK_FP(stackseg, &v));
 }
 #endif
+#if defined(CONFIG_KMOD_LPT) && defined(CONFIG_KMOD_STATEFUL)
+#define KMOD_LPT_BUFFERED 1
+static segment_s *lpt_state;
+static kmod_lpt_buffered_t lpt_buffer;
+static unsigned int lpt_port;
+static unsigned char lpt_writing;
+
+/* Only the kernel chooses the BIOS-advertised device. One bounded attempt
+ * under this service ABI; it is the caller, not the module, that sleeps. */
+static unsigned int __far __attribute__((__cdecl__))
+lpt_emit(unsigned int value)
+{
+    unsigned int port = lpt_port;
+    unsigned char status = inb(port + 1);
+    if (status == 0xff)
+        return KMOD_LPT_IOERR;
+    if (status & 0x20)
+        return KMOD_LPT_PAPER;
+    if ((status & 0x18) != 0x18)
+        return KMOD_LPT_IOERR;
+    if (!(status & 0x80))
+        return KMOD_LPT_BUSY;
+    outb(value, port);
+    outb(0x0d, port + 2);
+    (void)inb(port + 1);
+    outb(0x0c, port + 2);
+    return KMOD_LPT_SENT;
+}
+
+static int lpt_op(unsigned int op, unsigned int arg)
+{
+    struct kmod_lpt_services services;
+    unsigned int stackseg;
+    services.version = KMOD_LPT_SERVICE_ABI;
+    services.bytes = sizeof(services);
+    services.emit = lpt_emit;
+    __asm__ volatile ("movw %%ss,%0" : "=r" (stackseg));
+    return lpt_buffer(_MK_FP(lpt_state->base, 0),
+        (const struct kmod_lpt_services __far *)_MK_FP(stackseg, &services),
+        op, arg);
+}
+
+static unsigned int lpt_pick_port(void)
+{
+    unsigned int i, p;
+    for (i = 8; i < 16; i += 2) {
+        p = peekw(i, 0x40);
+        if (p == KMOD_LPT_PORT || p == KMOD_LPT_ALT_PORT)
+            return p;
+    }
+    return 0;
+}
+
+static size_t lpt_buffered_write(struct file *file, char *buffer, size_t count)
+{
+    unsigned int i, written;
+    int status, error = -EIO;
+    jiff_t start;
+    struct wait_queue wait = {0};
+
+    if (!count)
+        return 0;
+    if (count > KMOD_LPT_BATCH)
+        count = KMOD_LPT_BATCH;
+    if ((unsigned int)buffer > 0xffffU - count ||
+        verify_area(VERIFY_READ, buffer, count))
+        return -EFAULT;
+    if (lpt_writing)
+        return -EBUSY;
+    lpt_writing = 1;
+    written = 0;
+    if (lpt_op(KMOD_LPT_RESET, 0))
+        goto done;
+    for (i = 0; i < count; ++i)
+        if (lpt_op(KMOD_LPT_APPEND, get_user_char(buffer + i)))
+            goto done;
+    start = jiffies();
+    for (;;) {
+        status = lpt_op(KMOD_LPT_PUMP, 0);
+        if (status != KMOD_LPT_BUSY) {
+            if (status == KMOD_LPT_PAPER)
+                error = -ENOSPC;
+            break;
+        }
+        if (file->f_flags & O_NONBLOCK || jiffies() - start >= HZ) {
+            error = -EAGAIN;
+            break;
+        }
+        if (current->signal) {
+            error = -EINTR;
+            break;
+        }
+        prepare_to_wait_interruptible(&wait);
+        current->timeout = jiffies() + 1;
+        if (!current->timeout)
+            current->timeout = 1;
+        do_wait();
+        current->timeout = 0;
+        finish_wait(&wait);
+    }
+    status = lpt_op(KMOD_LPT_COUNT, 0);
+    if (status >= 0 && status <= count)
+        written = status;
+done:
+    /* Do not retain a suffix after a short write or error. User retries
+     * from the reported count; close cannot silently lose accepted bytes. */
+    lpt_op(KMOD_LPT_RESET, 0);
+    lpt_writing = 0;
+    return written ? written : error;
+}
+#endif
+
 #ifdef KMOD_MOUSE_STREAM
 static segment_s *mouse_text;
 static module_entry_t mouse_entry;
@@ -229,6 +343,14 @@ static int load_module(void *user_arg)
             return -EINVAL;
         break;
 #endif
+#ifdef KMOD_LPT_BUFFERED
+    case '7':
+        if (output != KMOD_LPT_SERVICE_ABI)
+            return -EINVAL;
+        if (!lpt_pick_port())
+            return -ENODEV;
+        break;
+#endif
     case '1':
         if (output == 0 || output > KMODCHAR_MAX_OUTPUT)
             return -EINVAL;
@@ -300,6 +422,21 @@ static int load_module(void *user_arg)
         fmemsetb(0, module_state->base, 0, 16);
         module_callback = (kmod_stateful_t)_MK_FP(text->base, entry);
         module_output = KMOD_SERVICE_OUTPUT;
+        module_text = text;
+        return 0;
+    }
+#endif
+#ifdef KMOD_LPT_BUFFERED
+    if (header[3] == '7') {
+        lpt_state = seg_alloc(KMOD_LPT_STATE_SIZE / 16, SEG_FLAG_KMOD);
+        if (!lpt_state) {
+            seg_put(text);
+            return -ENOMEM;
+        }
+        fmemsetb(0, lpt_state->base, 0, KMOD_LPT_STATE_SIZE);
+        lpt_buffer = (kmod_lpt_buffered_t)_MK_FP(text->base, entry);
+        lpt_port = lpt_pick_port();
+        module_lpt = 1;
         module_text = text;
         return 0;
     }
@@ -389,6 +526,14 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
             seg_put(module_state);
             module_state = NULL;
             module_callback = NULL;
+        }
+#endif
+#ifdef KMOD_LPT_BUFFERED
+        if (lpt_state) {
+            seg_put(lpt_state);
+            lpt_state = NULL;
+            lpt_buffer = NULL;
+            lpt_port = 0;
         }
 #endif
         module_read_byte = NULL;
@@ -571,6 +716,10 @@ static size_t kmodchar_write(struct inode *inode, struct file *file, char *buffe
 
     if (MINOR(inode->i_rdev) != KMODCHAR_PRINTER_MINOR || !module_lpt)
         return -EINVAL;
+#ifdef KMOD_LPT_BUFFERED
+    if (lpt_state)
+        return lpt_buffered_write(file, buffer, count);
+#endif
     /* Limit time spent in one non-sleeping file operation. */
     if (count > 64)
         count = 64;

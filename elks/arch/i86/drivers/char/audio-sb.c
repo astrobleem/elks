@@ -270,32 +270,22 @@ static int FARPROC dsp_cmd(unsigned char v)
 #endif
 }
 
+#ifndef CONFIG_KMOD_DSP
 static int FARPROC dsp_read_byte(unsigned char *value)
 {
     jiff_t deadline = jiffies() + (HZ / 10) + 1;
 
     do {
-#ifdef CONFIG_KMOD_DSP
-        int rc = sb_module_io(KMOD_SB_TRY_READ);
-        if (rc >= 0 && rc <= 255) {
-            *value = rc;
-            return 0;
-        }
-        if (rc != -1)
-            return -EIO;
-#else
         if ((inb_p(sb_base + SB_READ_STATUS) & 0x80) != 0) {
             *value = inb_p(sb_base + SB_READ_DATA);
             return 0;
         }
-#endif
         inb_p(0x61);
     } while (!time_after(jiffies(), deadline));
 
     return -EIO;
 }
 
-#ifndef CONFIG_KMOD_DSP
 static int INITPROC sb_reset(void)
 {
     int i;
@@ -313,8 +303,6 @@ static int INITPROC sb_reset(void)
     return -ENODEV;
 }
 
-#endif
-
 static int SB_SETUP sb_read_dsp_version(void)
 {
     if (dsp_cmd(DSP_GET_VERSION) < 0)
@@ -327,6 +315,8 @@ static int SB_SETUP sb_read_dsp_version(void)
     }
     return 0;
 }
+
+#endif
 
 static void SB_SETUP sb_dma_cache(void)
 {
@@ -1300,8 +1290,9 @@ out_free:
 #else
 /*
  * The near VFS and IRQ dispatchers stay resident, as do the shared OSS,
- * mixer, and DMA state machines. Runtime module text owns the hard-reset
- * and IRQ-ack port operations; no DMA memory or IRQ is claimed at boot.
+ * mixer, and DMA state machines. Runtime module text owns the reset,
+ * DSP version probe, and IRQ acknowledge. No DMA memory or IRQ is claimed
+ * at boot.
  */
 void INITPROC dsp_init(void)
 {
@@ -1314,7 +1305,7 @@ void INITPROC dsp_init(void)
 int FARPROC sb_attach_module(module_entry_t entry)
 {
     addr_t phys;
-    unsigned int flags;
+    unsigned int flags, version;
     int error;
 
     if (!sb_module_fops_ready || sb_conf.port == -1)
@@ -1369,10 +1360,13 @@ int FARPROC sb_attach_module(module_entry_t entry)
         goto out_free;
 
     sb_module_io = entry;
-    if (entry(KMOD_SB_RESET) || sb_read_dsp_version() || !sb_dsp_ver_major) {
+    version = entry(KMOD_SB_PROBE);
+    if (!(version >> 8)) {
         error = -ENODEV;
         goto out_irq;
     }
+    sb_dsp_ver_major = version >> 8;
+    sb_dsp_ver_minor = version;
     sb_idle();                  /* channel is still masked */
     sb_ai_active = sb_queued = sb_underrun = 0;
     sb_dsp_irq_ack();

@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <linuxmt/audio.h>
@@ -19,7 +20,7 @@ static void check(int ok, const char *label)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     int ctl, fd, dsp, copy, n, i, j, k;
     __s32 rate;
@@ -32,6 +33,24 @@ int main(void)
     check(n > KMODCHAR_HEADER_LEN && n < (int)sizeof(image.image), "read module");
     image.bytes = n;
     close(fd);
+    check(image.image[8] == KMOD_SB_ABI && image.image[9] == 0, "module ABI");
+    image.image[8]--;
+    check(ioctl(ctl, KMODCHAR_LOAD, &image) < 0 && errno == EINVAL,
+          "reject old ABI");
+    image.image[8]++;
+    if (argc == 2 && !strcmp(argv[1], "absent")) {
+        for (k = 0; k < 2; ++k) {
+            check(ioctl(ctl, KMODCHAR_LOAD, &image) < 0 && errno == ENODEV,
+                  "refuse missing DSP");
+            check(open("/dev/dsp", O_WRONLY) < 0 && errno == ENODEV,
+                  "no DSP endpoint after failed load");
+            check(ioctl(ctl, KMODCHAR_UNLOAD, KMOD_UNLOAD_SOUND) < 0 &&
+                  errno == ENODEV, "slot empty after failed load");
+        }
+        close(ctl);
+        puts("SBABSENT PASS");
+        return 0;
+    }
     for (k = 0; k < 2; ++k) {
         check(!ioctl(ctl, KMODCHAR_LOAD, &image), "load");
         dsp = open("/dev/dsp", O_WRONLY);

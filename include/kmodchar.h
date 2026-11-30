@@ -36,15 +36,14 @@
 #define KMOD_SB_PORT        0x0220
 #define KMOD_SB_IRQ         5
 #define KMOD_UNLOAD_SOUND   3
-#define KMOD_SB_ABI         2
-#define KMOD_SB_TRY_READ    2
+#define KMOD_SB_ABI         3
 #define KMOD_SB_TRY_WRITE   0x100
 #define KMOD_SB_MIX_FILTER  0x200
 #define KMOD_SB_MIX_DEFAULTS 0x300
 #define KMOD_SB_MIX_BYPASS  1
 #define KMOD_SB_MIX_SB16    2
 #define KMOD_SB_DMA         1
-#define KMOD_SB_RESET       0
+#define KMOD_SB_PROBE       0
 #define KMOD_SB_ACK         1
 
 /*
@@ -55,8 +54,8 @@
  * cdecl far entry takes one word (the byte to write) and returns a
  * KMOD_LPT_* result in AX. The kernel uses a one-writer file policy.
  * KMC5: same layout, last word is the Sound Blaster module ABI (KMOD_SB_ABI).
- * A cdecl far entry takes a scalar KMOD_SB operation. RESET returns
- * zero on successful DSP handshake, nonzero otherwise. ACK returns zero
+ * A cdecl far entry takes a scalar KMOD_SB operation. PROBE resets the DSP and returns major:minor
+ * packed in AX, or zero on failure. ACK returns zero
  * and can run in interrupt context. It must not call the kernel or sleep.
  * KMCB: same layout, last word is the PC-98 system PPI control port
  * (0x37 only). cdecl far entry takes KMOD_PC98_BEEP_ON/OFF, returns zero.

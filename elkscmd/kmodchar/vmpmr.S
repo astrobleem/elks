@@ -275,6 +275,18 @@ found_pmr:
   jae fail
   cmpb %al,%es:0x0e26
   jne fail
+  /* Optional attachment record, adjacent to but not inside the old ring. */
+  cmpw $0x504d,%es:0x0e60
+  jne lease
+  movb %cs:epoch-text_start,%al
+  cmpb %al,%es:0x0e62
+  jne lease
+  cmpb $0x80,%es:0x0e63
+  jne lease
+  movw $0,%cs:rom-text_start
+  movw $1,%ax
+  ret
+lease:
   movb $4,%cs:pos-text_start
   movb $0,%cs:extra-text_start
   movb $0,%cs:last_buttons-text_start

@@ -13,7 +13,7 @@
 #define KMOD_MOUSE_TICK  4
 #define KMOD_MOUSE_KEYS  1  /* KMC4 flags word: fallback only on absent backend */
 
-#define KMODCHAR_MAX_CODE   768
+#define KMODCHAR_MAX_CODE   896
 #define KMODCHAR_MAX_OUTPUT 64
 #define KMODCHAR_HEADER_LEN 10
 

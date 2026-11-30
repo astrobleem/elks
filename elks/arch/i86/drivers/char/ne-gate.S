@@ -1,5 +1,13 @@
 #include <linuxmt/config.h>
-/* Real-mode, syscall context only. No reentry, IRQ entry, or sleeping DLLs. */
+/*
+ * Keep SS on the kernel stack; change only DS to the DLL's DGROUP.
+ * On a call back into the kernel, the service stub reloads kernel DS
+ * before entering C and restores DLL DS before the far return.
+ *
+ * The saved kernel DS word lives in CS so either side can access it.
+ * It belongs to one active invocation: no sleeping, IRQ entry, or
+ * nested kernel-to-DLL calls. See the executing guard in kmodne.c.
+ */
         .arch i8086
         .code16
         .text
@@ -22,6 +30,8 @@ kmod_ne_invoke:
         popw %bp
         ret
 
+        /* Supported Win16 LibEntry: DI = slot handle, CX = no local
+         * heap, ES:SI = empty command line. AX zero means init failed. */
         .globl kmod_ne_init
 kmod_ne_init:
         pushw %bp
@@ -70,6 +80,8 @@ kmod_ne_wep:
         popw %bp
         ret
 
+        /* FAR C caller frame: saved BP, return IP:CS, one word argument.
+         * The kernel implementation is a near C call. */
         .globl kmod_ne_inc
 kmod_ne_inc:
         pushw %bp
@@ -86,6 +98,8 @@ kmod_ne_inc:
         lret
 
 #if defined(CONFIG_KMOD_LPT) && defined(CONFIG_KMOD_STATEFUL)
+        /* The device callback has two cdecl words (op, value), pushed
+         * right to left. The caller removes them after the far call. */
         .globl kmod_ne_invoke_lpt
 kmod_ne_invoke_lpt:
         pushw %bp

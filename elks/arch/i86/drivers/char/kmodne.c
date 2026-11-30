@@ -11,6 +11,8 @@
 #error NE driver prototype requires a real-mode IBM PC kernel
 #endif
 
+/* The root-only control device loads trusted native code, not a sandbox.
+ * NE supplies binary linkage; the ELKS service exports are the host ABI. */
 #define SLOT_COUNT KMODNE_SLOTS
 struct library {
     struct ne_dll ne;
@@ -19,6 +21,8 @@ struct library {
     char name[KMODNE_NAME];
 };
 static struct library libs[SLOT_COUNT];
+/* Supply the current slot to parser callbacks without exposing kernel
+ * objects to the DLL. Neither loading nor a DLL call may reenter. */
 static struct library *building;
 static unsigned char executing;
 static volatile unsigned int addend = 1;
@@ -125,6 +129,8 @@ static int resolve(const char *module,const char *symbol,unsigned ordinal,
     } else {
         int found=slot_by_name(module);
         if (found >= 0 && !ne_find_export(&libs[found].ne,symbol,ordinal,out)) {
+            /* A relocated far address remains live until its importing
+             * DLL unloads, so pin the provider's slot. */
             building->depends|=1<<found;
             return 0;
         }
@@ -225,6 +231,7 @@ static int load_ne(unsigned int arg)
             return -ENOEXEC;
         }
     }
+    /* Publish only after relocation and optional LibEntry succeed. */
     compact_exports(m);
     m->loaded=1;
     return 0;
@@ -326,6 +333,8 @@ int kmod_ne_ioctl(unsigned int command,unsigned int arg)
         for (i=0;i<SLOT_COUNT;++i)
             if (libs[i].loaded && (libs[i].depends & (1<<slot)))
                 return -EBUSY;
+        /* WEP may call already-linked imports during cleanup. Keep
+         * this slot and its dependency pins live until WEP returns. */
         if (m->ne.target==2 && !ne_find_export(&m->ne,"WEP",0,&entry) &&
             code_entry(&m->ne,&entry)) {
             executing=1;

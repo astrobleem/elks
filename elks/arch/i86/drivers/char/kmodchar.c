@@ -105,6 +105,8 @@ static int lpt_op(unsigned int op, unsigned int arg)
 #ifdef CONFIG_KMOD_NE
     if (lpt_ne) {
         int status;
+        /* Permit strobes only while pumping. The kernel chooses the
+         * port, limits each callback's attempts and handles any wait. */
         lpt_ne_budget = op == KMOD_LPT_PUMP ? KMOD_LPT_BATCH : 0;
         status = kmod_ne_lpt_op(op, arg);
         lpt_ne_budget = 0;

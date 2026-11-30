@@ -45,12 +45,14 @@ OBJS += audio-sb.o audio-mad.o              # CONFIG_AUDIO_SB
 ifdef CONFIG_KMOD_CHAR
 OBJS += kmodchar.o
 endif
-OBJS += mouse-ps2.o                         # CONFIG_MOUSE_PS2
 
 #
 # Platform-dependent console, keyboard and serial
 #
 ifdef CONFIG_ARCH_IBMPC
+  ifndef CONFIG_NO_PS2_MOUSE
+    OBJS += mouse-ps2.o
+  endif
   ifdef CONFIG_CONSOLE_DIRECT
     OBJS += console-direct.o bell-8254.o
   endif

@@ -41,6 +41,7 @@ mainmenu_option next_comment
 	bool 'Pseudo tty device driver'		CONFIG_PSEUDO_TTY	  y
 
 	if [ "$CONFIG_ARCH_IBMPC" = "y" ]; then
+		bool 'Omit built-in PS/2 mouse driver' CONFIG_NO_PS2_MOUSE n
 		if [ "$CONFIG_286_PMODE" != "y" ] && [ "$CONFIG_ROMCODE" != "y" ]; then
 			bool 'Experimental real-mode loadable character module' CONFIG_KMOD_CHAR n
 			if [ "$CONFIG_KMOD_CHAR" = "y" ] && [ "$CONFIG_CHAR_DEV_LP" != "y" ]; then

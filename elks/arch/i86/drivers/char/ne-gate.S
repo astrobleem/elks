@@ -21,6 +21,30 @@ kmod_ne_invoke:
         popw %bp
         ret
 
+        .globl kmod_ne_init
+kmod_ne_init:
+        pushw %bp
+        movw %sp,%bp
+        pushw %ds
+        pushw %es
+        pushw %si
+        pushw %di
+        movw %ds,%cs:ne_host_ds
+        movw 8(%bp),%ax
+        movw %ax,%ds
+        movw 10(%bp),%di
+        xorw %cx,%cx
+        pushw %cs
+        popw %es
+        movw $ne_empty,%si
+        lcall *4(%bp)
+        popw %di
+        popw %si
+        popw %es
+        popw %ds
+        popw %bp
+        ret
+
         .globl kmod_ne_inc
 kmod_ne_inc:
         pushw %bp
@@ -38,3 +62,5 @@ kmod_ne_inc:
 
 ne_host_ds:
         .word 0
+ne_empty:
+        .byte 0

@@ -93,6 +93,16 @@ int main(void)
     check(invoke("stock","ADDTHREE",0)==11,"Microsoft LINK4 export and host import");
     check(invoke("stock",NULL,1)==15,"LINK4 private initialized data");
     unload("stock",0);
+    load("/root/bad.dll",ENOEXEC);
+    load("/root/bad.dll",ENOEXEC);
+    unload("bad",ENOENT);
+    load("/root/init.dll",0);
+    check(invoke("init","ADDTHREE",0)==11,"LINK4 header initialization and host gate");
+    check(invoke("init",NULL,1)==15,"LibEntry ran exactly once");
+    unload("init",0);
+    load("/root/init.dll",0);
+    check(invoke("init",NULL,1)==11,"LibEntry ran on reload");
+    unload("init",0);
     say("KERNEL NE PASS\n");
     return 0;
 }

@@ -25,6 +25,8 @@ static volatile unsigned int addend = 1;
 
 unsigned int __attribute__((__cdecl__)) kmod_ne_invoke(unsigned int,
     unsigned int, unsigned int);
+unsigned int __attribute__((__cdecl__)) kmod_ne_init(unsigned int,
+    unsigned int,unsigned int,unsigned int);
 unsigned int __far __attribute__((__cdecl__)) kmod_ne_inc(unsigned int);
 
 unsigned int __attribute__((__cdecl__)) kmod_ne_inc_impl(unsigned int value)
@@ -148,8 +150,9 @@ static int load_ne(unsigned int arg)
     building=m;
     rc=ne_load_dll(&m->ne,(ne_bytes)_MK_FP(m->file->base,0),u.bytes,&ops);
     building=NULL;
-    if (!rc && (m->ne.initseg || ne_get_module_name(&m->ne,m->name,sizeof(m->name))))
-        rc=NE_FEATURE; /* Do not guess Win16/OS/2 DLL initialization rules. */
+    if (!rc && (ne_get_module_name(&m->ne,m->name,sizeof(m->name)) ||
+        (m->ne.initseg && (m->ne.target!=2 || m->ne.heap || !m->ne.ds))))
+        rc=NE_FEATURE; /* No OS/2 init or Win16 local heap/runtime. */
     if (!rc && (eq(m->name,"ELKS") || slot_by_name(m->name)>=0)) {
         drop(m);
         return -EBUSY;
@@ -157,6 +160,17 @@ static int load_ne(unsigned int arg)
     if (rc) {
         drop(m);
         return rc==NE_MEMORY ? -ENOMEM : rc==NE_IMPORT ? -ENOENT : -ENOEXEC;
+    }
+    if (m->ne.initseg) {
+        unsigned int ok;
+        executing=1;
+        ok=kmod_ne_init(m->ne.initoff,m->ne.segs[m->ne.initseg-1].seg,
+            m->ne.segs[m->ne.ds-1].seg,slot+1);
+        executing=0;
+        if (!ok) {
+            drop(m);
+            return -ENOEXEC;
+        }
     }
     m->loaded=1;
     return 0;

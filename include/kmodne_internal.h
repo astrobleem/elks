@@ -24,7 +24,7 @@ struct ne_dll {
     ne_bytes file;
     uint32_t size, base, entries, entries_end, resident, resident_end;
     uint32_t nonresident, nonresident_end, modref, imports, imports_end;
-    unsigned nseg, nmod, ds, initseg, initoff;
+    unsigned nseg, nmod, ds, initseg, initoff, target, heap;
     struct ne_segment_map segs[NE_SEG_LIMIT];
 };
 struct ne_ops {

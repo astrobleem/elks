@@ -249,7 +249,9 @@ int ne_load_dll(struct ne_dll *n, ne_bytes f, uint32_t size,
     if (u16(f,h)!=0x454e)
         return NE_FORMAT;
     flags=u16(f,h+12);
-    if (!(flags&0x8000) || (flags&0x286a) || get(f,h+54)>2)
+    n->target=get(f,h+54);
+    n->heap=u16(f,h+16);
+    if (!(flags&0x8000) || (flags&0x286a) || n->target>2)
         return NE_FEATURE;
     segs=u16(f,h+28);
     if (!segs || segs>NE_SEG_LIMIT)
@@ -298,7 +300,7 @@ int ne_load_dll(struct ne_dll *n, ne_bytes f, uint32_t size,
     }
     if (n->entries_end>first || (n->ds && !(n->segs[n->ds-1].flags&1)) ||
         (n->initseg && ((n->segs[n->initseg-1].flags&1) ||
-         n->initoff>=n->segs[n->initseg-1].alloc)))
+         n->initoff>=n->segs[n->initseg-1].size)))
         goto failed;
     for (i=0;i<segs;++i) {
         struct ne_segment_map *s=&n->segs[i];

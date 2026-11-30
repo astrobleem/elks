@@ -35,6 +35,14 @@
 
 #define KMOD_SB_PORT        0x0220
 #define KMOD_SB_IRQ         5
+#define KMOD_UNLOAD_SOUND   3
+#define KMOD_SB_ABI         2
+#define KMOD_SB_TRY_READ    2
+#define KMOD_SB_TRY_WRITE   0x100
+#define KMOD_SB_MIX_FILTER  0x200
+#define KMOD_SB_MIX_DEFAULTS 0x300
+#define KMOD_SB_MIX_BYPASS  1
+#define KMOD_SB_MIX_SB16    2
 #define KMOD_SB_DMA         1
 #define KMOD_SB_RESET       0
 #define KMOD_SB_ACK         1
@@ -46,8 +54,8 @@
  * KMC2: same layout, last word is the BIOS-advertised LPT base (0x378 or 0x278). The
  * cdecl far entry takes one word (the byte to write) and returns a
  * KMOD_LPT_* result in AX. The kernel uses a one-writer file policy.
- * KMC3: same layout, last word is the Sound Blaster base (0x220 only).
- * A cdecl far entry takes KMOD_SB_RESET or KMOD_SB_ACK. RESET returns
+ * KMC5: same layout, last word is the Sound Blaster module ABI (KMOD_SB_ABI).
+ * A cdecl far entry takes a scalar KMOD_SB operation. RESET returns
  * zero on successful DSP handshake, nonzero otherwise. ACK returns zero
  * and can run in interrupt context. It must not call the kernel or sleep.
  * KMCB: same layout, last word is the PC-98 system PPI control port
@@ -70,10 +78,6 @@ int kmodchar_mouse_key(unsigned int scan, unsigned int vc);
 typedef __attribute__((__cdecl__)) __far int (*module_entry_t)(unsigned int);
 #if defined(CONFIG_ARCH_PC98) && defined(CONFIG_KMOD_CHAR)
 void kmodchar_pc98_bell(void);
-#endif
-#ifdef CONFIG_KMOD_DSP
-int FARPROC sb_attach_module(module_entry_t entry);
-int FARPROC sb_detach_module(void);
 #endif
 #endif
 

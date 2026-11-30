@@ -153,7 +153,9 @@ static int mouse_select(struct inode *inode, struct file *file, int type)
 #endif
 
 #ifdef CONFIG_KMOD_DSP
-static unsigned char module_dsp;
+static segment_s *sound_text;
+int FARPROC sb_attach_module(module_entry_t entry);
+int FARPROC sb_detach_module(void);
 #endif
 #ifdef CONFIG_KMOD_LPT
 static unsigned char module_lpt;
@@ -258,9 +260,11 @@ static int load_module(void *user_arg)
         break;
 #endif
 #ifdef CONFIG_KMOD_DSP
-    case '3':
-        if (output != KMOD_SB_PORT)
+    case '5':
+        if (output != KMOD_SB_ABI)
             return -EINVAL;
+        if (sound_text)
+            return -EBUSY;
         break;
 #endif
 #ifdef CONFIG_ARCH_PC98
@@ -273,7 +277,7 @@ static int load_module(void *user_arg)
         return -EINVAL;
     }
 
-    if (header[3] != '4' && module_text)
+    if (header[3] != '4' && header[3] != '5' && module_text)
         return -EBUSY;
 
     /* No process owns this segment: it survives the loader process exit. */
@@ -291,18 +295,18 @@ static int load_module(void *user_arg)
         return 0;
     }
 #endif
-    module_read_byte = (module_entry_t)_MK_FP(text->base, entry);
 #ifdef CONFIG_KMOD_DSP
-    if (header[3] == '3') {
-        error = sb_attach_module(module_read_byte);
+    if (header[3] == '5') {
+        error = sb_attach_module((module_entry_t)_MK_FP(text->base, entry));
         if (error) {
-            module_read_byte = NULL;
             seg_put(text);
             return error;
         }
-        module_dsp = 1;
+        sound_text = text;
+        return 0;
     }
 #endif
+    module_read_byte = (module_entry_t)_MK_FP(text->base, entry);
 #ifdef CONFIG_KMOD_LPT
     module_lpt = header[3] == '2';
 #endif
@@ -339,6 +343,21 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
     case KMODCHAR_LOAD:
         return load_module((void *)arg);
     case KMODCHAR_UNLOAD:
+#ifdef CONFIG_KMOD_DSP
+        if (!arg && sound_text)
+            return -EINVAL; /* always specify the sound slot */
+        if (arg == KMOD_UNLOAD_SOUND) {
+            if (!sound_text)
+                return -ENODEV;
+            error = sb_detach_module();
+            if (error)
+                return error;
+            text = sound_text;
+            sound_text = NULL;
+            seg_put(text);
+            return 0;
+        }
+#endif
 #ifdef KMOD_MOUSE_STREAM
         if (!arg && mouse_text && module_text)
             return -EINVAL; /* caller must choose; never unload both */
@@ -361,14 +380,6 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
             return -ENODEV;
         if (open_files)
             return -EBUSY;
-#ifdef CONFIG_KMOD_DSP
-        if (module_dsp) {
-            error = sb_detach_module();
-            if (error)
-                return error;
-            module_dsp = 0;
-        }
-#endif
 #ifdef CONFIG_ARCH_PC98
         if (module_bell) {
             flag_t flags;
@@ -455,10 +466,6 @@ static int kmodchar_open(struct inode *inode, struct file *file)
 #ifdef CONFIG_ARCH_PC98
         if (module_bell)
             return -ENODEV;    /* only the existing console BEL controls KMCB */
-#endif
-#ifdef CONFIG_KMOD_DSP
-        if (module_dsp)
-            return -ENODEV;    /* KMC3 uses /dev/dsp, not /dev/kmoddemo */
 #endif
         open_files++;
         return 0;

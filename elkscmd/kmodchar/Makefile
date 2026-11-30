@@ -45,7 +45,24 @@ kmodtest: kmodtest.c ../../include/kmodchar.h
 	$(CC) $(CFLAGS) -o $@ $<
 
 clean:
-	$(RM) vmaux.o vmaux.kmc vmouse-run hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc lpt378.o lpt278.o lpt378.kmc lpt278.kmc modpair
+	$(RM) vmaux.o vmaux.kmc vmouse-run hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc lpt378.o lpt278.o lpt378.kmc lpt278.kmc modpair sb220.kmc sbplaytest sbtransport.o sbtransport.bin sbtransport-header.o
 
 vmouse-run: vmouse-run.c
 	$(CC) $(CFLAGS) -o $@ $<
+
+sbtransport.o: sbtransport.c ../../include/kmodchar.h
+	$(CC) -I../../include -march=i8086 -Os -fno-toplevel-reorder -ffreestanding -c -o $@ $<
+	test "$$(ia16-elf-nm -n $@ | awk '/ T sb_transport$$/ { print $$1 }')" = 00000000
+
+sbtransport.bin: sbtransport.o
+	ia16-elf-ld -T ../../elks/elks-raw.ld -o $@ $<
+	test "$$(wc -c < $@)" -le 512
+
+sbtransport-header.o: sbtransport-header.S sbtransport.bin ../../include/kmodchar.h
+	$(CC) -I../../include -march=i8086 -c -o $@ $<
+
+sb220.kmc: sbtransport-header.o
+	$(OBJCOPY) -O binary -j .text $< $@
+
+sbplaytest: sbplaytest.c ../../include/kmodchar.h
+	$(CC) $(CFLAGS) -I../../elks/include -o $@ $<

@@ -7,6 +7,7 @@
 #define KMODCHAR_DEV_MINOR  1
 #define KMODCHAR_MOUSE_MINOR 2
 #define KMODCHAR_PRINTER_MINOR 3
+#define KMODCHAR_AUX_MINOR 4
 #define KMOD_UNLOAD_DEVICE 1
 #define KMOD_UNLOAD_MOUSE 2
 #define KMOD_MOUSE_OPEN  0
@@ -15,6 +16,7 @@
 #define KMOD_MOUSE_READ  3
 #define KMOD_MOUSE_TICK  4
 #define KMOD_MOUSE_KEYS  1  /* KMC4 flags word: fallback only on absent backend */
+#define KMOD_MOUSE_AUX   2  /* raw PS/2; TICK runs on AT IRQ 12, not a timer */
 
 #define KMODCHAR_MAX_CODE   896
 #define KMODCHAR_MAX_OUTPUT 64
@@ -55,9 +57,10 @@
  * returns zero for a device, one for missing, other nonzero for errors; CLOSE
  * releases input; READY is non-consuming (1 ready, 0 empty/error);
  * READ consumes one byte (0..255), or returns negative when empty.
- * TICK is a short timer callback; return 1 if input is ready. No sleeping.
+ * TICK is a short timer or AUX IRQ callback; return 1 if input is ready.
+ * AUX exposes raw PS/2 bytes on an exclusive device and requires an AT PIC.
  * Preserve DS/ES and cdecl callee-saved registers. No callbacks into the kernel,
- * blocking, interrupt or DMA work. This is trusted native code, not a sandbox.
+ * blocking, IRQ registration or DMA work. This is trusted native code.
  */
 #ifndef __ASSEMBLER__
 #ifdef __KERNEL__

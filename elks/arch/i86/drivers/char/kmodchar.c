@@ -96,9 +96,50 @@ static void mouse_tick(void *unused)
     add_timer(&mouse_timer);
 }
 
+#ifdef CONFIG_NO_PS2_MOUSE
+static void mouse_aux_irq(int irq, struct pt_regs *regs)
+{
+    if (mouse_open && mouse_entry(KMOD_MOUSE_TICK) > 0)
+        wake_up(&mouse_wait);
+}
+
+static int mouse_aux_open(void)
+{
+    flag_t flags;
+    int rc;
+
+    if (!(sys_caps & CAP_IRQ8TO15))
+        return -ENODEV;
+    save_flags(flags);
+    clr_irq();
+    rc = request_irq(12, mouse_aux_irq, INT_GENERIC);
+    if (!rc) {
+        rc = mouse_entry(KMOD_MOUSE_OPEN);
+        if (rc) {
+            free_irq(12);
+            rc = rc == 1 ? -ENODEV : -EBUSY;
+        } else {
+            mouse_termios.c_cflag = CS8 | CREAD;
+            mouse_open = 1;
+        }
+    }
+    restore_flags(flags);
+    return rc;
+}
+#endif
+
+#ifdef CONFIG_NO_PS2_MOUSE
+static int is_mouse_dev(dev_t dev)
+{
+    return MINOR(dev) == KMODCHAR_MOUSE_MINOR || MINOR(dev) == KMODCHAR_AUX_MINOR;
+}
+#else
+#define is_mouse_dev(dev) (MINOR(dev) == KMODCHAR_MOUSE_MINOR)
+#endif
+
 static int mouse_select(struct inode *inode, struct file *file, int type)
 {
-    if (MINOR(inode->i_rdev) != KMODCHAR_MOUSE_MINOR)
+    if (!is_mouse_dev(inode->i_rdev))
         return 1;   /* preserve character-module fallback readiness */
     if (type != SEL_IN)
         return 0;
@@ -193,7 +234,11 @@ static int load_module(void *user_arg)
     case '4':
         if (mouse_text)
             return -EBUSY;
-        if (output & ~KMOD_MOUSE_KEYS)
+        if (output != 0 && output != KMOD_MOUSE_KEYS
+#ifdef CONFIG_NO_PS2_MOUSE
+            && output != KMOD_MOUSE_AUX
+#endif
+           )
             return -EINVAL;
         break;
 #endif
@@ -278,7 +323,7 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
 #endif
 
 #ifdef KMOD_MOUSE_STREAM
-    if (MINOR(inode->i_rdev) == KMODCHAR_MOUSE_MINOR) {
+    if (is_mouse_dev(inode->i_rdev)) {
         if (cmd == TCGETS)
             return verified_memcpy_tofs((char *)arg, &mouse_termios, sizeof(mouse_termios));
         if (cmd == TCSETS || cmd == TCSETSW || cmd == TCSETSF)
@@ -356,8 +401,23 @@ static int kmodchar_open(struct inode *inode, struct file *file)
         return suser() ? 0 : -EPERM;
 #ifdef KMOD_MOUSE_STREAM
     case KMODCHAR_MOUSE_MINOR:
+#ifdef CONFIG_NO_PS2_MOUSE
+    case KMODCHAR_AUX_MINOR:
+#endif
         if (!mouse_text)
             return -ENODEV;
+        if (!(file->f_mode & FMODE_READ))
+            return -EACCES;
+#ifdef CONFIG_NO_PS2_MOUSE
+        if ((mouse_flags == KMOD_MOUSE_AUX) !=
+            (MINOR(inode->i_rdev) == KMODCHAR_AUX_MINOR))
+            return -ENODEV;
+        if (mouse_flags == KMOD_MOUSE_AUX) {
+            if (mouse_open)
+                return -EBUSY;
+            return mouse_aux_open();
+        }
+#endif
         if (file->f_mode != FMODE_READ)
             return -EACCES;
         if (mouse_open)
@@ -421,8 +481,19 @@ static int kmodchar_open(struct inode *inode, struct file *file)
 static void kmodchar_release(struct inode *inode, struct file *file)
 {
 #ifdef KMOD_MOUSE_STREAM
-    if (MINOR(inode->i_rdev) == KMODCHAR_MOUSE_MINOR) {
+    if (is_mouse_dev(inode->i_rdev)) {
         mouse_open = 0;
+#ifdef CONFIG_NO_PS2_MOUSE
+        if (mouse_flags == KMOD_MOUSE_AUX) {
+            flag_t flags;
+            save_flags(flags);
+            clr_irq();
+            free_irq(12);
+            mouse_entry(KMOD_MOUSE_CLOSE);
+            restore_flags(flags);
+            return;
+        }
+#endif
 #ifdef KMOD_MOUSE_KEYBOARD
         if (mouse_keys) {
             mouse_keys=0;
@@ -448,7 +519,7 @@ static size_t kmodchar_read(struct inode *inode, struct file *file, char *buffer
     unsigned int i;
 
 #ifdef KMOD_MOUSE_STREAM
-    if (MINOR(inode->i_rdev) == KMODCHAR_MOUSE_MINOR) {
+    if (is_mouse_dev(inode->i_rdev)) {
         int v;
         if (!count)
             return 0;

@@ -6,12 +6,18 @@ CFLAGS = -I../../include -Os -Wall -Wextra -march=i8086 -melks-libc -mregparmcal
 .PHONY: all clean install
 all: hello.kmc kmodctl kmodtest vmouse-run
 
+ifeq ($(shell grep -x 'CONFIG_NO_PS2_MOUSE=y' "$(TOPDIR)/.config"),CONFIG_NO_PS2_MOUSE=y)
+install: vmaux.kmc
+endif
 install: kmodctl vmouse-run hello.kmc vmkeys.kmc vmpmr.kmc lpt378.kmc lpt278.kmc
 	install -d $(DESTDIR)/bin $(DESTDIR)/lib/kmod
 	install -m 0755 kmodctl vmouse-run $(DESTDIR)/bin/
 	install -m 0644 hello.kmc vmkeys.kmc vmpmr.kmc $(DESTDIR)/lib/kmod/
 ifeq ($(shell grep -x 'CONFIG_KMOD_LPT=y' "$(TOPDIR)/.config"),CONFIG_KMOD_LPT=y)
 	install -m 0644 lpt378.kmc lpt278.kmc $(DESTDIR)/lib/kmod/
+endif
+ifeq ($(shell grep -x 'CONFIG_NO_PS2_MOUSE=y' "$(TOPDIR)/.config"),CONFIG_NO_PS2_MOUSE=y)
+	install -m 0644 vmaux.kmc $(DESTDIR)/lib/kmod/
 endif
 
 hello.o: hello.S
@@ -20,13 +26,13 @@ hello.o: hello.S
 hello.kmc: hello.o
 	$(OBJCOPY) -O binary -j .text $< $@
 
-vmpmr.o vmreplay.o vmkeys.o: %.o: %.S ../../include/kmodchar.h
+vmpmr.o vmreplay.o vmkeys.o vmaux.o: %.o: %.S ../../include/kmodchar.h
 	$(CC) -I../../include -march=i8086 -c -o $@ $<
 
 lpt378.o lpt278.o: lpt%.o: lpt.S ../../include/kmodchar.h
 	$(CC) -I../../include -march=i8086 -DLPT_BASE=0x$* -c -o $@ $<
 
-vmpmr.kmc vmreplay.kmc vmkeys.kmc lpt378.kmc lpt278.kmc: %.kmc: %.o
+vmpmr.kmc vmreplay.kmc vmkeys.kmc vmaux.kmc lpt378.kmc lpt278.kmc: %.kmc: %.o
 	$(OBJCOPY) -O binary -j .text $< $@
 
 kmodctl: kmodctl.c ../../include/kmodchar.h
@@ -39,7 +45,7 @@ kmodtest: kmodtest.c ../../include/kmodchar.h
 	$(CC) $(CFLAGS) -o $@ $<
 
 clean:
-	$(RM) vmouse-run hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc lpt378.o lpt278.o lpt378.kmc lpt278.kmc modpair
+	$(RM) vmaux.o vmaux.kmc vmouse-run hello.o hello.kmc kmodctl kmodtest vmpmr.o vmpmr.kmc vmreplay.o vmreplay.kmc vmkeys.o vmkeys.kmc lpt378.o lpt278.o lpt378.kmc lpt278.kmc modpair
 
 vmouse-run: vmouse-run.c
 	$(CC) $(CFLAGS) -o $@ $<

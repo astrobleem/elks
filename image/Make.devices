@@ -171,7 +171,11 @@ endif
 
 # PS/2 mouse port
 
+ifeq ($(CONFIG_NO_PS2_MOUSE)$(CONFIG_KMOD_CHAR),yy)
+	$(MKDEV) /dev/psaux c 7 4
+else ifndef CONFIG_NO_PS2_MOUSE
 	$(MKDEV) /dev/psaux c 4 32
+endif
 
 ##############################################################################
 # Sound Blaster DSP

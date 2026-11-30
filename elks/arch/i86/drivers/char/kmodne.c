@@ -31,6 +31,8 @@ static volatile unsigned int addend = 1;
 static struct library *printer;
 static struct ne_addr printer_entry;
 unsigned int __far __attribute__((__cdecl__)) kmod_ne_lpt_emit_gate(unsigned int);
+unsigned int __far __attribute__((__cdecl__)) kmod_ne_lpt_write_gate(
+    const unsigned char __far *,unsigned int);
 int __attribute__((__cdecl__)) kmod_ne_invoke_lpt(unsigned int,
     unsigned int,unsigned int,unsigned int,unsigned int);
 #endif
@@ -112,20 +114,20 @@ static int resolve(const char *module,const char *symbol,unsigned ordinal,
     struct ne_addr *out)
 {
     if (eq(module,"ELKS")) {
-        if ((symbol && eq(symbol,"INC")) || (!symbol && ordinal==1)) {
-            unsigned long p=(unsigned long)kmod_ne_inc;
-            out->seg=p>>16;
-            out->off=p;
-            return 0;
-        }
+        unsigned long p;
+        if ((symbol && eq(symbol,"INC")) || (!symbol && ordinal==1))
+            p=(unsigned long)kmod_ne_inc;
 #ifdef NE_LPT
-        if (symbol && eq(symbol,"LPTEMIT1")) {
-            unsigned long p=(unsigned long)kmod_ne_lpt_emit_gate;
-            out->seg=p>>16;
-            out->off=p;
-            return 0;
-        }
+        else if (symbol && eq(symbol,"LPTEMIT1"))
+            p=(unsigned long)kmod_ne_lpt_emit_gate;
+        else if (symbol && eq(symbol,"LPTWRITE1"))
+            p=(unsigned long)kmod_ne_lpt_write_gate;
 #endif
+        else
+            return -1;
+        out->seg=p>>16;
+        out->off=p;
+        return 0;
     } else {
         int found=slot_by_name(module);
         if (found >= 0 && !ne_find_export(&libs[found].ne,symbol,ordinal,out)) {
@@ -282,6 +284,19 @@ static unsigned int module_ds(const struct ne_dll *n)
 }
 
 #ifdef NE_LPT
+/* Only an exact far address in the attached printer's own DGROUP is a
+ * bulk-service buffer. DOS segment aliases, code, the kernel stack, and
+ * other DLLs' allocations do not qualify. alloc includes zero-filled BSS
+ * but not paragraph padding. Widen before adding for a full 64K segment. */
+int kmod_ne_lpt_datarange(unsigned int seg,unsigned int off,unsigned int count)
+{
+    const struct ne_segment_map *d;
+    if (!executing || !printer || !printer->ne.ds)
+        return 0;
+    d=&printer->ne.segs[printer->ne.ds-1];
+    return (d->flags&1) && seg==d->seg && (uint32_t)off + count<=d->alloc;
+}
+
 int kmod_ne_lpt_op(unsigned int op,unsigned int arg)
 {
     int rc;

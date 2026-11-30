@@ -137,6 +137,26 @@ kmod_ne_lpt_emit_gate:
         popw %bp
         lret
 
+        /* LPTWRITE1 (far data pointer, count): offset then segment
+         * at +6/+8, count at +10. Pass words through the kernel's
+         * cdecl ABI; do not dereference a DLL address using kernel DS. */
+        .globl kmod_ne_lpt_write_gate
+kmod_ne_lpt_write_gate:
+        pushw %bp
+        movw %sp,%bp
+        pushw %ds
+        pushw %es
+        movw %cs:ne_host_ds,%ds
+        pushw 10(%bp)
+        pushw 8(%bp)
+        pushw 6(%bp)
+        call kmod_lpt_ne_write
+        addw $6,%sp
+        popw %es
+        popw %ds
+        popw %bp
+        lret
+
 #endif
 ne_host_ds:
         .word 0

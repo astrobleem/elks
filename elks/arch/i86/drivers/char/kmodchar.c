@@ -141,6 +141,24 @@ unsigned int __attribute__((__cdecl__)) kmod_lpt_ne_emit(unsigned int value)
     --lpt_ne_budget;
     return lpt_emit(value);
 }
+
+/* Both services draw from the same attempt budget, not a byte-success
+ * budget. An invalid call does not touch hardware or read the source. */
+unsigned int __attribute__((__cdecl__)) kmod_lpt_ne_write(unsigned int off,
+    unsigned int seg, unsigned int count)
+{
+    unsigned int i, status = KMOD_LPT_SENT;
+    if (!count || count > lpt_ne_budget ||
+        !kmod_ne_lpt_datarange(seg,off,count))
+        return KMOD_LPT_REPLY(0,KMOD_LPT_IOERR);
+    for (i=0; i<count; ++i) {
+        --lpt_ne_budget;
+        status = lpt_emit(peekb(off+i,seg));
+        if (status != KMOD_LPT_SENT)
+            break;
+    }
+    return KMOD_LPT_REPLY(i,status);
+}
 #endif
 
 static size_t lpt_buffered_write(struct file *file, char *buffer, size_t count)

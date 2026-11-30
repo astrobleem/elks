@@ -32,6 +32,7 @@ struct kmodne_request {
 
 #ifdef __KERNEL__
 #if defined(CONFIG_KMOD_LPT) && defined(CONFIG_KMOD_STATEFUL)
+int kmod_ne_lpt_datarange(unsigned int seg,unsigned int off,unsigned int count);
 int kmod_ne_lpt_op(unsigned int op, unsigned int arg);
 int kmod_lpt_ne_prepare(void);
 int kmod_lpt_ne_detach(void);

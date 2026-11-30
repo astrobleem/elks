@@ -26,10 +26,7 @@
 
 #define KMOD_LPT_PORT       0x0378
 #define KMOD_LPT_ALT_PORT   0x0278
-#define KMOD_LPT_SENT       0
-#define KMOD_LPT_BUSY       1
-#define KMOD_LPT_PAPER      2
-#define KMOD_LPT_IOERR      3
+#include <kmodlpt.h>
 
 #define KMOD_SB_PORT        0x0220
 #define KMOD_SB_IRQ         5

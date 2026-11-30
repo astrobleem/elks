@@ -1,10 +1,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <kmodchar.h>
+#include <kmodlpt.h>
 #include <kmodne.h>
 
 static int serial,ctl;
@@ -30,7 +32,7 @@ int main(int argc,char **argv)
     static const char text[]="ELKS NE driver: the quick brown fox\r\n";
     struct kmodne_upload u;
     int fd,n,i;
-    (void)argv;
+    int audit=argc>1 && (!strcmp(argv[1],"scalar") || !strcmp(argv[1],"bulk"));
     serial=open("/dev/ttyS0",O_WRONLY|O_NOCTTY);
     if (serial<0)
         return 2;
@@ -48,7 +50,7 @@ int main(int argc,char **argv)
     strcpy(q.symbol,"_CheckGate");
     control(KMODNE_CALL,0,"probe service outside operation");
     check(q.result==KMOD_LPT_IOERR,"service refused when not pumping");
-    if (argc>1) {
+    if (argc>1 && !strcmp(argv[1],"absent")) {
         control(KMODNE_LPT_ATTACH,ENODEV,"no BIOS port");
         control(KMODNE_UNLOAD,0,"failure leaves DLL unpinned");
         say("LPT NE ABSENT PASS\n");
@@ -77,6 +79,35 @@ int main(int argc,char **argv)
         check(n>0,"write NE printer");
     }
     check(!close(fd),"close writer");
+    if (audit) {
+        unsigned calls,busy,partial;
+        char log[80];
+        strcpy(q.symbol,"_GateCalls");
+        q.ordinal=0;
+        control(KMODNE_CALL,0,"query DLL-to-host PUMP calls");
+        calls=q.result;
+        strcpy(q.symbol,"_BusyCalls");
+        control(KMODNE_CALL,0,"query BUSY results");
+        busy=q.result;
+        strcpy(q.symbol,"_ShortBusy");
+        control(KMODNE_CALL,0,"query BUSY with accepted prefix");
+        partial=q.result;
+        sprintf(log,"PUMP service calls %u, BUSY %u, BUSY with prefix %u\n",
+            calls,busy,partial);
+        say(log);
+        /* Count actual service calls, not an always-ready port assumption.
+         * Scalar needs one success per byte, span one per completed batch. */
+        check(calls>=busy && calls-busy==(!strcmp(argv[1],"scalar")
+            ? sizeof(text)-1 : (sizeof(text)-2)/KMOD_LPT_BATCH+1),"PUMP counts");
+        check(partial<=busy,"short BUSY count");
+    }
+    if (argc>1 && !strcmp(argv[1],"guard")) {
+        strcpy(q.symbol,"_GuardPass");
+        q.ordinal=0;
+        control(KMODNE_CALL,0,"query active PUMP guard probes");
+        check(q.result==1,"active PUMP span guards");
+        say("PUMP span guards passed\n");
+    }
     control(KMODNE_UNLOAD,EBUSY,"attachment stays pinned after close");
     control(KMODNE_LPT_DETACH,0,"detach");
     check(open("/dev/lp0",O_WRONLY)<0 && errno==ENODEV,"after detach");

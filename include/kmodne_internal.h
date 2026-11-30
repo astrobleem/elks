@@ -2,6 +2,13 @@
 #define KMOD_NE_H
 #include <stdint.h>
 
+#ifdef __ia16__
+#define NE_FAR __far
+#else
+#define NE_FAR
+#endif
+typedef const unsigned char NE_FAR *ne_bytes;
+
 #define NE_SEG_LIMIT 16
 #define NE_FORMAT -1
 #define NE_FEATURE -2
@@ -14,7 +21,7 @@ struct ne_segment_map {
     uint16_t flags, seg;
 };
 struct ne_dll {
-    const unsigned char *file;
+    ne_bytes file;
     uint32_t size, base, entries, entries_end, resident, resident_end;
     uint32_t nonresident, nonresident_end, modref, imports, imports_end;
     unsigned nseg, nmod, ds, initseg, initoff;
@@ -29,7 +36,8 @@ struct ne_ops {
 };
 
 /* Keep the file buffer alive through lookup; its caller owns the buffer. */
-int ne_load_dll(struct ne_dll *, const unsigned char *, uint32_t, const struct ne_ops *);
+int ne_load_dll(struct ne_dll *, ne_bytes, uint32_t, const struct ne_ops *);
 int ne_find_export(const struct ne_dll *, const char *, unsigned, struct ne_addr *);
+int ne_get_module_name(const struct ne_dll *, char *, unsigned);
 void ne_unload_dll(struct ne_dll *, const struct ne_ops *);
 #endif

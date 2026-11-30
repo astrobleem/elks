@@ -7,6 +7,9 @@
 #include <linuxmt/mm.h>
 #include <linuxmt/sched.h>
 #include <kmodchar.h>
+#ifdef CONFIG_KMOD_NE
+#include <kmodne.h>
+#endif
 
 #include <arch/irq.h>
 #include <arch/io.h>
@@ -475,6 +478,10 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
     if (!suser())
         return -EPERM;
     switch (cmd) {
+#ifdef CONFIG_KMOD_NE
+    case KMODNE_LOAD: case KMODNE_UNLOAD: case KMODNE_CALL:
+        return kmod_ne_ioctl(cmd, arg);
+#endif
     case KMODCHAR_LOAD:
         return load_module((void *)arg);
     case KMODCHAR_UNLOAD:

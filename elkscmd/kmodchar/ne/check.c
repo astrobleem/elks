@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-#include "ne.h"
+#include <kmodne_internal.h>
 
 #define FILE_LIMIT 8192
 static struct ne_dll provider, consumer;

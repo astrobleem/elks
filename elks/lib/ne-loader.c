@@ -1,13 +1,28 @@
+#ifdef __KERNEL__
+#include <linuxmt/string.h>
+#include <linuxmt/memory.h>
+#else
 #include <string.h>
-#include "ne.h"
+#endif
+#include <kmodne_internal.h>
 
-static unsigned u16(const unsigned char *p)
+static unsigned get(ne_bytes f, uint32_t at)
 {
-    return p[0] | ((unsigned)p[1] << 8);
+#ifdef __KERNEL__
+    /* A real-mode selector is not the numeric high half of a linear
+     * address. Combine offsets explicitly before reading the selector. */
+    return peekb((unsigned int)_FP_OFF(f)+(unsigned int)at,_FP_SEG(f));
+#else
+    return f[at];
+#endif
 }
-static uint32_t u32(const unsigned char *p)
+static unsigned u16(ne_bytes f, uint32_t at)
 {
-    return u16(p) | ((uint32_t)u16(p+2) << 16);
+    return get(f,at) | (get(f,at+1)<<8);
+}
+static uint32_t u32(ne_bytes f, uint32_t at)
+{
+    return u16(f,at) | ((uint32_t)u16(f,at+2) << 16);
 }
 static int span(uint32_t off, uint32_t len, uint32_t end)
 {
@@ -17,10 +32,10 @@ static int upper(int c)
 {
     return c >= 'a' && c <= 'z' ? c-32 : c;
 }
-static int same(const unsigned char *p, unsigned len, const char *s)
+static int same(ne_bytes file, uint32_t p, unsigned len, const char *s)
 {
     while (len--) {
-        if (!*s || upper(*p++) != upper(*s++))
+        if (!*s || upper(get(file,p++)) != upper(*s++))
             return 0;
     }
     return !*s;
@@ -30,23 +45,23 @@ static int entry(const struct ne_dll *n, unsigned ordinal, unsigned *seg,
     unsigned *off, int exported)
 {
     uint32_t p = n->entries, base = 1;
-    const unsigned char *f = n->file;
-    while (p < n->entries_end && f[p]) {
-        unsigned count = f[p++], type, width;
+    ne_bytes f = n->file;
+    while (p < n->entries_end && get(f,p)) {
+        unsigned count = get(f,p++), type, width;
         if (p >= n->entries_end)
             break;
-        type = f[p++];
+        type = get(f,p++);
         width = type == 0 ? 0 : type == 255 ? 6 : 3;
         if (!span(p, (uint32_t)width*count, n->entries_end))
             break;
         if (ordinal >= base && ordinal < base+count) {
             p += (ordinal-base)*width;
-            if (!type || (exported && !(f[p]&1)))
+            if (!type || (exported && !(get(f,p)&1)))
                 break;
-            if (type == 255 && u16(f+p+1) != 0x3fcd)
+            if (type == 255 && u16(f,p+1) != 0x3fcd)
                 break;
-            *seg = type == 255 ? f[p+3] : type;
-            *off = u16(f+p+(type == 255 ? 4 : 1));
+            *seg = type == 255 ? get(f,p+3) : type;
+            *off = u16(f,p+(type == 255 ? 4 : 1));
             if (*seg && *seg <= n->nseg && *off < n->segs[*seg-1].alloc)
                 return 0;
             break;
@@ -57,18 +72,18 @@ static int entry(const struct ne_dll *n, unsigned ordinal, unsigned *seg,
     return NE_FORMAT;
 }
 
-static int lookup_name(const unsigned char *f, uint32_t p, uint32_t end,
+static int lookup_name(ne_bytes f, uint32_t p, uint32_t end,
     const char *name, unsigned *ordinal)
 {
     *ordinal = 0;
     while (p < end) {
-        unsigned len = f[p++], ord;
+        unsigned len = get(f,p++), ord;
         if (!len)
             return 0;
         if (!span(p, len+2, end))
             break;
-        ord = u16(f+p+len);
-        if (ord && same(f+p,len,name)) {
+        ord = u16(f,p+len);
+        if (ord && same(f,p,len,name)) {
             if (*ordinal && *ordinal != ord)
                 break;
             *ordinal = ord;
@@ -96,17 +111,32 @@ int ne_find_export(const struct ne_dll *n, const char *name, unsigned ordinal,
     return out->seg ? 0 : NE_IMPORT;
 }
 
+int ne_get_module_name(const struct ne_dll *n, char *out, unsigned cap)
+{
+    unsigned i, len = get(n->file,n->resident);
+    uint32_t p = n->resident+1;
+    if (!len || len >= cap || !span(p,len+2,n->resident_end) ||
+        u16(n->file,p+len))
+        return NE_FORMAT;
+    for (i=0;i<len;++i)
+        if (!(out[i]=get(n->file,p+i)))
+            return NE_FORMAT;
+    out[len]=0;
+    return 0;
+}
+
 static int import_str(const struct ne_dll *n, unsigned off, char *out)
 {
     uint32_t p = n->imports+off;
     unsigned len;
     if (p >= n->imports_end)
         return NE_FORMAT;
-    len = n->file[p++];
-    if (!len || len > 63 || !span(p,len,n->imports_end) ||
-        memchr(n->file+p,0,len))
+    len = get(n->file,p++);
+    if (!len || len > 63 || !span(p,len,n->imports_end))
         return NE_FORMAT;
-    memcpy(out,n->file+p,len);
+    for (off=0;off<len;++off)
+        if (!(out[off]=get(n->file,p+off)))
+            return NE_FORMAT;
     out[len] = 0;
     return 0;
 }
@@ -128,17 +158,17 @@ static int relocate(const struct ne_dll *n, const struct ne_segment_map *s,
 {
     uint32_t p = s->pos+s->size, i;
     unsigned records;
-    const unsigned char *f = n->file;
+    ne_bytes f = n->file;
 
     if (!span(p,2,n->size))
         return NE_FORMAT;
-    records = u16(f+p);
+    records = u16(f,p);
     p += 2;
     if (!span(p,(uint32_t)records*8,n->size))
         return NE_FORMAT;
     for (; records; --records,p+=8) {
-        unsigned ty=f[p], fl=f[p+1], off=u16(f+p+2);
-        unsigned t1=u16(f+p+4), t2=u16(f+p+6), width;
+        unsigned ty=get(f,p), fl=get(f,p+1), off=u16(f,p+2);
+        unsigned t1=u16(f,p+4), t2=u16(f,p+6), width;
         struct ne_addr target;
         if (fl&~7 || (fl&3)==3)
             return NE_FEATURE;
@@ -159,7 +189,7 @@ static int relocate(const struct ne_dll *n, const struct ne_segment_map *s,
             char module[64], sym[64];
             int named=(fl&3)==2;
             if (!t1 || t1>n->nmod ||
-                import_str(n,u16(f+n->modref+(t1-1)*2),module) ||
+                import_str(n,u16(f,n->modref+(t1-1)*2),module) ||
                 (named && import_str(n,t2,sym)))
                 return NE_FORMAT;
             if (!v->find || v->find(module,named?sym:0,named?0:t2,&target))
@@ -172,7 +202,7 @@ static int relocate(const struct ne_dll *n, const struct ne_segment_map *s,
                 unsigned next, add;
                 if (i>s->size/2 || !span(off,(fl&4)||width>=2?width:2,s->size))
                     return NE_FORMAT;
-                next=fl&4 ? 0xffff : u16(f+s->pos+off);
+                next=fl&4 ? 0xffff : u16(f,s->pos+off);
                 add=fl&4 ? (width==1?v->read(s->seg,off):getword(v,s->seg,off)) : 0;
                 if (ty==0)
                     v->write(s->seg,off,target.off+add);
@@ -202,49 +232,49 @@ void ne_unload_dll(struct ne_dll *n, const struct ne_ops *v)
     }
 }
 
-int ne_load_dll(struct ne_dll *n, const unsigned char *f, uint32_t size,
+int ne_load_dll(struct ne_dll *n, ne_bytes f, uint32_t size,
     const struct ne_ops *v)
 {
-    const unsigned char *h;
+    uint32_t h;
     uint32_t p, j, first;
     unsigned i, align, flags, segs;
     int err=NE_FORMAT;
     memset(n,0,sizeof(*n));
     n->file=f;
     n->size=size;
-    if (size<64 || size>65535 || u16(f)!=0x5a4d ||
-        (n->base=u32(f+60))<64 || !span(n->base,64,size))
+    if (size<64 || size>65535 || u16(f,0)!=0x5a4d ||
+        (n->base=u32(f,60))<64 || !span(n->base,64,size))
         return NE_FORMAT;
-    h=f+n->base;
-    if (u16(h)!=0x454e)
+    h=n->base;
+    if (u16(f,h)!=0x454e)
         return NE_FORMAT;
-    flags=u16(h+12);
-    if (!(flags&0x8000) || (flags&0x286a) || h[54]>2)
+    flags=u16(f,h+12);
+    if (!(flags&0x8000) || (flags&0x286a) || get(f,h+54)>2)
         return NE_FEATURE;
-    segs=u16(h+28);
+    segs=u16(f,h+28);
     if (!segs || segs>NE_SEG_LIMIT)
         return NE_FEATURE;
     n->nseg=segs;
-    n->nmod=u16(h+30);
-    n->ds=u16(h+14);
-    n->initseg=u16(h+22);
-    n->initoff=u16(h+20);
-    align=u16(h+50);
-    if (align>15 || n->ds>segs || n->initseg>segs || u16(h+34)<64)
+    n->nmod=u16(f,h+30);
+    n->ds=u16(f,h+14);
+    n->initseg=u16(f,h+22);
+    n->initoff=u16(f,h+20);
+    align=u16(f,h+50);
+    if (align>15 || n->ds>segs || n->initseg>segs || u16(f,h+34)<64)
         goto failed;
-    p=n->base+u16(h+34);
+    p=n->base+u16(f,h+34);
     if (!span(p,(uint32_t)segs*8,size))
         goto failed;
-    n->entries=n->base+u16(h+4);
-    n->entries_end=n->entries+u16(h+6);
-    n->resident=n->base+u16(h+38);
-    n->modref=n->base+u16(h+40);
+    n->entries=n->base+u16(f,h+4);
+    n->entries_end=n->entries+u16(f,h+6);
+    n->resident=n->base+u16(f,h+38);
+    n->modref=n->base+u16(f,h+40);
     n->resident_end=n->modref;
-    n->imports=n->base+u16(h+42);
-    n->nonresident=u32(h+44);
-    if (!span(n->nonresident,u16(h+32),size))
+    n->imports=n->base+u16(f,h+42);
+    n->nonresident=u32(f,h+44);
+    if (!span(n->nonresident,u16(f,h+32),size))
         goto failed;
-    n->nonresident_end=n->nonresident+u16(h+32);
+    n->nonresident_end=n->nonresident+u16(f,h+32);
     if (n->resident<p+segs*8 || n->resident>=n->modref ||
         !span(n->modref,(uint32_t)n->nmod*2,n->imports) ||
         n->imports>size || n->entries<n->imports || n->entries_end>size)
@@ -253,10 +283,10 @@ int ne_load_dll(struct ne_dll *n, const unsigned char *f, uint32_t size,
     first=size;
     for (i=0;i<segs;++i,p+=8) {
         struct ne_segment_map *s=&n->segs[i];
-        s->pos=(uint32_t)u16(f+p)<<align;
-        s->size=s->pos ? (u16(f+p+2)?u16(f+p+2):65536UL) : 0;
-        s->flags=u16(f+p+4);
-        s->alloc=u16(f+p+6)?u16(f+p+6):65536UL;
+        s->pos=(uint32_t)u16(f,p)<<align;
+        s->size=s->pos ? (u16(f,p+2)?u16(f,p+2):65536UL) : 0;
+        s->flags=u16(f,p+4);
+        s->alloc=u16(f,p+6)?u16(f,p+6):65536UL;
         if (s->alloc<s->size)
             s->alloc=s->size;
         if (s->flags&8) { err=NE_FEATURE; goto failed; }
@@ -277,7 +307,7 @@ int ne_load_dll(struct ne_dll *n, const unsigned char *f, uint32_t size,
             goto failed;
         }
         for (j=0;j<s->alloc;++j)
-            v->write(s->seg,(uint16_t)j,j<s->size?f[s->pos+j]:0);
+            v->write(s->seg,(uint16_t)j,j<s->size?get(f,s->pos+j):0);
     }
     for (i=0;i<segs;++i)
         if ((n->segs[i].flags&0x100) && (err=relocate(n,&n->segs[i],v)))

@@ -1,0 +1,98 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <kmodne.h>
+
+static unsigned char file[8192];
+static int serial, ctl;
+static void say(const char *s) { write(serial,s,strlen(s)); }
+static void check(int yes,const char *s)
+{
+    if (yes) return;
+    say("KNE FAIL: "); say(s); say("\n");
+    exit(1);
+}
+
+static void load(const char *path,int error)
+{
+    int f=open(path,O_RDONLY), n;
+    struct kmodne_upload u;
+    char log[100];
+    check(f>=0,"open library");
+    n=read(f,file,sizeof(file));
+    check(n>64 && n<(int)sizeof(file) && !close(f),"read library");
+    u.bytes=n;
+    u.data=file;
+    n=ioctl(ctl,KMODNE_LOAD,&u);
+    sprintf(log,"KNE load %s rc=%d errno=%d expected=%d\n",path,n,errno,error);
+    say(log);
+    check(error ? n<0 && errno==error : !n,"load outcome");
+}
+
+static void unload(const char *name,int error)
+{
+    struct kmodne_request q;
+    int r;
+    memset(&q,0,sizeof(q));
+    strcpy(q.module,name);
+    r=ioctl(ctl,KMODNE_UNLOAD,&q);
+    check(error ? r<0 && errno==error : !r,"unload/dependency pin");
+}
+
+static unsigned int invoke(const char *mod,const char *symbol,unsigned int ordinal)
+{
+    struct kmodne_request q;
+    memset(&q,0,sizeof(q));
+    strcpy(q.module,mod);
+    if (symbol) strcpy(q.symbol,symbol);
+    q.ordinal=ordinal;
+    check(!ioctl(ctl,KMODNE_CALL,&q),"invoke");
+    return q.result;
+}
+
+int main(void)
+{
+    pid_t child;
+    int status;
+    serial=open("/dev/ttyS0",O_WRONLY|O_NOCTTY);
+    if (serial<0) return 2;
+    ctl=open("/dev/kmodctl",O_RDWR);
+    check(ctl>=0,"control");
+    load("/root/consumer.dll",ENOENT);
+    load("/root/provider.dll",0);
+    load("/root/provider.dll",EBUSY);
+    load("/root/consumer.dll",0);
+    unload("provider",EBUSY);
+    check(invoke("consumer","Run",0)==29,"first kernel call and restored DS");
+    check(invoke("consumer",NULL,1)==65,"second call by ordinal, private data");
+    check(invoke("consumer","view",0)==2,"movable named export");
+    child=fork();
+    check(child!=(pid_t)-1,"fork");
+    if (!child) {
+        struct kmodne_request q;
+        memset(&q,0,sizeof(q));
+        strcpy(q.module,"consumer");
+        _exit(!setuid(1) && ioctl(ctl,KMODNE_UNLOAD,&q)<0 &&
+            errno==EPERM ? 0 : 1);
+    }
+    check(wait(&status)==child && !status,"root-only control");
+    unload("consumer",0);
+    unload("provider",0);
+    unload("provider",ENOENT);
+    load("/root/provider.dll",0);
+    load("/root/consumer.dll",0);
+    check(invoke("consumer","RUN",0)==29,"fresh private data on reload");
+    unload("consumer",0);
+    unload("provider",0);
+    load("/root/stock.dll",0);
+    check(invoke("stock","ADDTHREE",0)==11,"Microsoft LINK4 export and host import");
+    check(invoke("stock",NULL,1)==15,"LINK4 private initialized data");
+    unload("stock",0);
+    say("KERNEL NE PASS\n");
+    return 0;
+}

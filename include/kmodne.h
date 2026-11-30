@@ -1,0 +1,27 @@
+#ifndef ELKS_KMODNE_H
+#define ELKS_KMODNE_H
+
+#define KMODNE_LOAD    0x6d10
+#define KMODNE_UNLOAD  0x6d11
+#define KMODNE_CALL    0x6d12
+#define KMODNE_NAME    16
+#define KMODNE_SYMBOL  64
+#define KMODNE_MAX_IMAGE 32767
+
+/* The prototype accepts trusted real-mode libraries only. Call invokes a
+ * no-argument cdecl far export and returns its AX as a 16-bit word. */
+struct kmodne_upload {
+    unsigned int bytes;
+    const void *data;
+};
+struct kmodne_request {
+    char module[KMODNE_NAME];
+    char symbol[KMODNE_SYMBOL];
+    unsigned int ordinal;
+    unsigned int result;
+};
+
+#ifdef __KERNEL__
+int kmod_ne_ioctl(unsigned int command, unsigned int argument);
+#endif
+#endif

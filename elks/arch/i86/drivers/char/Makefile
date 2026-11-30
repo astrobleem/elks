@@ -46,6 +46,9 @@ ifdef CONFIG_KMOD_CHAR
 OBJS += kmodchar.o
 endif
 OBJS += mouse-ps2.o                         # CONFIG_MOUSE_PS2
+ifdef CONFIG_KMOD_NE
+OBJS += kmodne.o ne-gate.o
+endif
 
 #
 # Platform-dependent console, keyboard and serial

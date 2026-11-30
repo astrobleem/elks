@@ -1,0 +1,219 @@
+#include <linuxmt/config.h>
+#include <linuxmt/errno.h>
+#include <linuxmt/memory.h>
+#include <linuxmt/mm.h>
+#include <linuxmt/sched.h>
+#include <linuxmt/string.h>
+#include <kmodne.h>
+#include <kmodne_internal.h>
+
+#if defined(CONFIG_286_PMODE) || !defined(CONFIG_ARCH_IBMPC)
+#error NE driver prototype requires a real-mode IBM PC kernel
+#endif
+
+#define SLOT_COUNT 3
+struct library {
+    struct ne_dll ne;
+    segment_s *file, *segment[NE_SEG_LIMIT];
+    unsigned char depends, loaded;
+    char name[KMODNE_NAME];
+};
+static struct library libs[SLOT_COUNT];
+static struct library *building;
+static unsigned char executing;
+static volatile unsigned int addend = 1;
+
+unsigned int __attribute__((__cdecl__)) kmod_ne_invoke(unsigned int,
+    unsigned int, unsigned int);
+unsigned int __far __attribute__((__cdecl__)) kmod_ne_inc(unsigned int);
+
+unsigned int __attribute__((__cdecl__)) kmod_ne_inc_impl(unsigned int value)
+{
+    return value+addend; /* Deliberate kernel DS access. */
+}
+
+static int eq(const char *a,const char *b)
+{
+    unsigned char x,y;
+    do {
+        x=*a++; y=*b++;
+        if (x>='a' && x<='z') x-=32;
+        if (y>='a' && y<='z') y-=32;
+        if (x!=y)
+            return 0;
+    } while (x);
+    return 1;
+}
+
+static int allocate(uint32_t bytes,int data,uint16_t *seg)
+{
+    unsigned int i;
+    segment_s *s;
+    (void)data;
+    for (i=0;i<NE_SEG_LIMIT && building->segment[i];++i)
+        ;
+    if (i==NE_SEG_LIMIT)
+        return -1;
+    s=seg_alloc((unsigned int)((bytes+15)>>4),SEG_FLAG_KMOD);
+    if (!s)
+        return -1;
+    building->segment[i]=s;
+    *seg=s->base;
+    return 0;
+}
+
+static void release(uint16_t seg)
+{
+    unsigned int i;
+    for (i=0;i<NE_SEG_LIMIT;++i) {
+        segment_s *s=building->segment[i];
+        if (s && s->base==seg) {
+            building->segment[i]=NULL;
+            seg_put(s);
+            return;
+        }
+    }
+}
+static unsigned char read_byte(uint16_t seg,uint16_t off)
+{
+    return peekb(off,seg);
+}
+static void write_byte(uint16_t seg,uint16_t off,unsigned char b)
+{
+    pokeb(off,seg,b);
+}
+
+static int slot_by_name(const char *name)
+{
+    unsigned int i;
+    for (i=0;i<SLOT_COUNT;++i)
+        if (libs[i].loaded && eq(name,libs[i].name))
+            return i;
+    return -1;
+}
+
+static int resolve(const char *module,const char *symbol,unsigned ordinal,
+    struct ne_addr *out)
+{
+    if (eq(module,"ELKS")) {
+        if ((symbol && eq(symbol,"INC")) || (!symbol && ordinal==1)) {
+            unsigned long p=(unsigned long)kmod_ne_inc;
+            out->seg=p>>16;
+            out->off=p;
+            return 0;
+        }
+    } else {
+        int found=slot_by_name(module);
+        if (found >= 0 && !ne_find_export(&libs[found].ne,symbol,ordinal,out)) {
+            building->depends|=1<<found;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static const struct ne_ops ops={allocate,release,read_byte,write_byte,resolve};
+
+static void drop(struct library *m)
+{
+    building=m;
+    ne_unload_dll(&m->ne,&ops);
+    building=NULL;
+    if (m->file)
+        seg_put(m->file);
+    memset(m,0,sizeof(*m));
+}
+
+static int load_ne(unsigned int arg)
+{
+    struct kmodne_upload u;
+    struct library *m;
+    int slot, rc;
+    if (verified_memcpy_fromfs(&u,(void *)arg,sizeof(u)))
+        return -EFAULT;
+    if (u.bytes<64 || u.bytes>KMODNE_MAX_IMAGE)
+        return -EINVAL;
+    if ((unsigned int)u.data>0xffffU-u.bytes ||
+        verify_area(VERIFY_READ,(void *)u.data,u.bytes))
+        return -EFAULT;
+    for (slot=0;slot<SLOT_COUNT && libs[slot].loaded;++slot)
+        ;
+    if (slot==SLOT_COUNT)
+        return -ENOSPC;
+    m=&libs[slot];
+    m->file=seg_alloc((u.bytes+15)>>4,SEG_FLAG_KMOD);
+    if (!m->file)
+        return -ENOMEM;
+    fmemcpyb(0,m->file->base,(void *)u.data,current->t_regs.ds,u.bytes);
+    building=m;
+    rc=ne_load_dll(&m->ne,(ne_bytes)_MK_FP(m->file->base,0),u.bytes,&ops);
+    building=NULL;
+    if (!rc && (m->ne.initseg || ne_get_module_name(&m->ne,m->name,sizeof(m->name))))
+        rc=NE_FEATURE; /* Do not guess Win16/OS/2 DLL initialization rules. */
+    if (!rc && (eq(m->name,"ELKS") || slot_by_name(m->name)>=0)) {
+        drop(m);
+        return -EBUSY;
+    }
+    if (rc) {
+        drop(m);
+        return rc==NE_MEMORY ? -ENOMEM : rc==NE_IMPORT ? -ENOENT : -ENOEXEC;
+    }
+    m->loaded=1;
+    return 0;
+}
+
+static int has_nul(const char *s,unsigned int n)
+{
+    while (n--)
+        if (!*s++)
+            return 1;
+    return 0;
+}
+
+int kmod_ne_ioctl(unsigned int command,unsigned int arg)
+{
+    struct kmodne_request q;
+    struct library *m;
+    int slot;
+    unsigned int i, ds=0;
+    struct ne_addr entry;
+    if (executing || building)
+        return -EBUSY;
+    if (command==KMODNE_LOAD)
+        return load_ne(arg);
+    if (verified_memcpy_fromfs(&q,(void *)arg,sizeof(q)))
+        return -EFAULT;
+    if (!has_nul(q.module,sizeof(q.module)) || !has_nul(q.symbol,sizeof(q.symbol)))
+        return -EINVAL;
+    slot=slot_by_name(q.module);
+    if (slot<0)
+        return -ENOENT;
+    m=&libs[slot];
+    if (command==KMODNE_UNLOAD) {
+        for (i=0;i<SLOT_COUNT;++i)
+            if (libs[i].loaded && (libs[i].depends & (1<<slot)))
+                return -EBUSY;
+        drop(m);
+        return 0;
+    }
+    if (command!=KMODNE_CALL ||
+        ne_find_export(&m->ne,*q.symbol ? q.symbol : NULL,q.ordinal,&entry))
+        return -ENOENT;
+    for (i=0;i<m->ne.nseg;++i)
+        if (m->ne.segs[i].seg==entry.seg)
+            break;
+    if (i==m->ne.nseg || (m->ne.segs[i].flags&1) ||
+        entry.off>=m->ne.segs[i].size)
+        return -ENOEXEC;
+    if (verify_area(VERIFY_WRITE,(void *)arg,sizeof(q)))
+        return -EFAULT;
+    if (m->ne.ds)
+        ds=m->ne.segs[m->ne.ds-1].seg;
+    else
+        __asm__ volatile ("movw %%ds,%0" : "=r"(ds));
+    executing=1;
+    q.result=kmod_ne_invoke(entry.off,entry.seg,ds);
+    executing=0;
+    memcpy_tofs((void *)arg,&q,sizeof(q));
+    return 0;
+}

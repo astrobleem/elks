@@ -32,6 +32,29 @@ static byte_t seg_pm_access(word_t type)
     return ((type & SEG_FLAG_TYPE) == SEG_FLAG_CSEG) ? DESC_KCODE : DESC_KDATA;
 }
 
+/* Give a process a readable code selector for its own fmemalloc
+ * allocation. The existing writable selector and the alias share one
+ * allocation and are both released when the backing segment is freed. */
+int seg_exec_alias(pid_t pid, seg_t base, seg_t *alias)
+{
+    list_s *n;
+    for (n = _seg_all.next; n != &_seg_all; n = n->next) {
+        segment_s *seg = structof(n, segment_s, all);
+        if (seg->base != base || seg->pid != pid ||
+            seg->flags != (SEG_FLAG_USED | SEG_FLAG_FDAT))
+            continue;
+        if (seg->size > 0x1000)
+            return -EINVAL;
+        if (!seg->exec_alias)
+            seg->exec_alias = desc_alloc(seg->addr << 4, seg->size << 4, DESC_KCODE);
+        if (!seg->exec_alias)
+            return -ENOMEM;
+        *alias = seg->exec_alias;
+        return 0;
+    }
+    return -EACCES;
+}
+
 /* allocate selector for passed segment_s structure, 0 = GDT full or limit exceeded */
 static int seg_pm_attach(segment_s *seg, word_t type)
 {
@@ -46,12 +69,17 @@ static int seg_pm_attach(segment_s *seg, word_t type)
         return 0;
     }
 
+    seg->exec_alias = 0;
     seg->base = desc_alloc(seg->addr << 4, limit, seg_pm_access(type));
     return seg->base;
 }
 
 static void seg_pm_detach(segment_s *seg)
 {
+    if (seg->exec_alias) {
+        desc_free(seg->exec_alias);
+        seg->exec_alias = 0;
+    }
     if (seg->base) {
         desc_free(seg->base);
         seg->base = 0;

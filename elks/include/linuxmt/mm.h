@@ -22,8 +22,11 @@ struct segment {
 	byte_t    ref_count;
 	word_t    pid;
 	selext_t  addr;             /* mem paragraph address in PM (=0 in real mode kernel) */
-    /* following variable sized member must be last, or requires meminfo re-compilation */
+    /* Preserve offsets through size for older meminfo builds. */
 	SELEXT_T  size;             /* 16- or 32-bit size in paragraphs */
+#ifdef CONFIG_286_PMODE
+    seg_t     exec_alias;       /* optional code view of process-owned FDAT */
+#endif
 };
 
 typedef struct segment segment_s;
@@ -78,6 +81,9 @@ segment_s * seg_get (segment_s *);
 void seg_put (segment_s *);
 segment_s * seg_dup (segment_s *);
 void seg_free_pid(pid_t pid);
+#ifdef CONFIG_286_PMODE
+int seg_exec_alias(pid_t pid, seg_t base, seg_t *alias);
+#endif
 
 extern list_s _seg_all;
 

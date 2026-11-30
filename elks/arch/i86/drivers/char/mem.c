@@ -164,6 +164,17 @@ static int kmem_ioctl(struct inode *inode, struct file *file, int cmd, char *arg
     case MEM_GETSEGALL:
         retword = (unsigned)&_seg_all;
         break;
+#ifdef CONFIG_286_PMODE
+    case MEM_GETEXEC: {
+        int rc;
+        if (verify_area(VERIFY_WRITE, arg, sizeof(retword)))
+            return -EFAULT;
+        rc = seg_exec_alias(current->pid, get_user(arg), &retword);
+        if (rc)
+            return rc;
+        break;
+    }
+#endif
     case MEM_GETDMSG:
         retword = dmesg_seg;
         break;

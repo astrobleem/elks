@@ -13,6 +13,7 @@
 #define MEM_GETJIFFADDR 11
 #define MEM_GETSEGALL   12
 #define MEM_GETDMSG     13
+#define MEM_GETEXEC     17      /* in/out: FDAT selector -> executable alias */
 
 struct mem_usage {              /* all in Kbytes */
     unsigned int main_free;

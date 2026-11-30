@@ -144,6 +144,7 @@ static struct wait_queue sb_wait;
  */
 static unsigned char sb_mad16_route;     /* card is an OPTi MAD16 in SB mode */
 static unsigned char sb_ai_active;       /* continuous auto-init DMA running */
+static volatile unsigned char sb_ai_draining;
 
 static volatile unsigned char sb_queued; /* filled halves not yet drained (0..2) */
 static volatile unsigned char sb_underrun;
@@ -356,8 +357,12 @@ static int SB_SETUP sb_dma_unusable(addr_t phys)
     return ((phys & 0xffffUL) + (addr_t)SB_BUFFER - 1) > 0xffffUL;
 }
 
-/* Caller holds interrupts off: the address flip-flop is shared chip state. */
-static void FARPROC sb_dma_program(unsigned int off, unsigned int len)
+/*
+ * The address flip-flop is shared chip state. Keep the whole register
+ * sequence together for single-block and auto-init playback.
+ */
+static void FARPROC sb_dma_program(unsigned int off, unsigned int len,
+                                   unsigned char mode)
 {
     union {
         unsigned int word;
@@ -369,7 +374,7 @@ static void FARPROC sb_dma_program(unsigned int off, unsigned int len)
 
     outb_p(sb_dma_mask | 4, DMA1_MASK_REG);       /* mask the channel */
     outb_p(0, DMA1_CLEAR_FF_REG);
-    outb_p(DMA_MODE_WRITE | sb_dma, DMA1_MODE_REG);
+    outb_p(DMA_MODE_WRITE | mode | sb_dma, DMA1_MODE_REG);
     outb_p(address.byte[0], sb_dma_addr_port);
     outb_p(address.byte[1], sb_dma_addr_port);
     outb_p(sb_bounce_dma_page, sb_dma_page_reg);
@@ -448,22 +453,12 @@ static int FARPROC sb_can_autoinit(void)
  */
 static void FARPROC sb_dma_program_auto(void)
 {
-    union {
-        unsigned int word;
-        unsigned char byte[2];
-    } count;
+    unsigned int flags;
 
-    count.word = SB_BUFFER - 1U;
-
-    outb_p(sb_dma_mask | 4, DMA1_MASK_REG);       /* mask the channel */
-    outb_p(0, DMA1_CLEAR_FF_REG);
-    outb_p((DMA_MODE_WRITE | 0x10) | sb_dma, DMA1_MODE_REG);  /* +auto-init */
-    outb_p((unsigned char)(sb_bounce_dma_off & 0xFF), sb_dma_addr_port);
-    outb_p((unsigned char)(sb_bounce_dma_off >> 8), sb_dma_addr_port);
-    outb_p(sb_bounce_dma_page, sb_dma_page_reg);
-    outb_p(count.byte[0], sb_dma_count_port);
-    outb_p(count.byte[1], sb_dma_count_port);
-    outb_p(sb_dma_mask, DMA1_MASK_REG);           /* unmask, transfer armed */
+    save_flags(flags);
+    clr_irq();
+    sb_dma_program(0, SB_BUFFER, 0x10);     /* 8237 auto-init mode bit */
+    restore_flags(flags);
 }
 
 /*
@@ -505,7 +500,7 @@ static void FARPROC sb_ai_halt(void)
     save_flags(flags);
     clr_irq();
     sb_dma_stop();
-    sb_ai_active = 0;
+    sb_ai_active = sb_ai_draining = 0;
     sb_queued = 0;
     sb_underrun = 0;
     sb_fill = 0;
@@ -533,6 +528,7 @@ static void FARPROC sb_ai_halt(void)
 static int FARPROC sb_ai_queue(char *buf, unsigned int len)
 {
     unsigned int off, flags;
+    jiff_t deadline;
 
     if (len == 0)
         return 0;
@@ -541,6 +537,8 @@ static int FARPROC sb_ai_queue(char *buf, unsigned int len)
     if (verify_area(VERIFY_READ, buf, len) != 0)
         return -EFAULT;
 
+    /* One budget per queued chunk, even if a wake brings no completion. */
+    deadline = jiffies() + sb_full_play_ticks * 2 + (2 * HZ) + 1;
     for (;;) {
         prepare_to_wait_interruptible(&sb_wait);
         if (sb_underrun) {                  /* fell behind: restart clean */
@@ -557,7 +555,13 @@ static int FARPROC sb_ai_queue(char *buf, unsigned int len)
             finish_wait(&sb_wait);
             return -EINTR;
         }
-        current->timeout = jiffies() + sb_full_play_ticks * 2 + (2 * HZ) + 1;
+        if (time_after(jiffies(), deadline)) {
+            finish_wait(&sb_wait);
+            sb_ai_halt();
+            sb_play_underruns++;
+            return -EIO;
+        }
+        current->timeout = deadline + 1;
         do_wait();
         current->timeout = 0;
         finish_wait(&sb_wait);
@@ -591,6 +595,7 @@ static void FARPROC sb_ai_drain(void)
 {
     jiff_t deadline = jiffies() + sb_full_play_ticks * 4 + (2 * HZ) + 1;
 
+    sb_ai_draining = 1;
     while (sb_ai_active && sb_queued > 0 && !sb_underrun) {
         prepare_to_wait_interruptible(&sb_wait);
         if (!sb_ai_active || sb_queued == 0 || sb_underrun || current->signal) {
@@ -606,8 +611,8 @@ static void FARPROC sb_ai_drain(void)
         current->timeout = 0;
         finish_wait(&sb_wait);
     }
-    fmemsetb((void *)0, sb_bounce_seg->base, 0x80, SB_BUFFER);
     sb_ai_halt();
+    fmemsetb((void *)0, sb_bounce_seg->base, 0x80, SB_BUFFER);
 }
 
 static int FARPROC sb_start(unsigned int off, unsigned int len)
@@ -621,7 +626,7 @@ static int FARPROC sb_start(unsigned int off, unsigned int len)
     save_flags(flags);
     clr_irq();
     sb_dma_done = 0;
-    sb_dma_program(off, len);
+    sb_dma_program(off, len, 0);
     sb_active = 1;
     sb_active_len = len;
     sb_active_min_done = jiffies() + ((ticks > 1)? ticks - 1: 0);
@@ -797,9 +802,12 @@ static void sb_interrupt(int irq, struct pt_regs *regs)
 {
     sb_dsp_irq_ack();
     if (sb_ai_active) {                 /* a half finished under auto-init */
-        if (sb_queued > 0)
-            sb_queued--;
-        else
+        if (sb_queued > 0) {
+            /* During SYNC/close there is no next writer: stop DMA before
+             * scheduling the waiter, which will stop the DSP itself. */
+            if (!--sb_queued && sb_ai_draining)
+                sb_dma_stop();
+        } else
             sb_underrun = 1;            /* writer had nothing ready */
         wake_up(&sb_wait);
         return;

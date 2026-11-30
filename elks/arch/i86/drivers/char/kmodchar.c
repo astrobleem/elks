@@ -35,6 +35,32 @@ static segment_s *module_text;
 static module_entry_t module_read_byte;
 static unsigned int module_output;
 static unsigned int open_files;
+#ifdef CONFIG_KMOD_STATEFUL
+#include <kmodservices.h>
+static segment_s *module_state;
+static kmod_stateful_t module_callback;
+
+static unsigned int __far __attribute__((__cdecl__))
+sample_byte(const unsigned char __far *p)
+{
+    return (unsigned int)*p + 40;
+}
+
+static int stateful_read_byte(unsigned int off)
+{
+    struct kmod_services services;
+    unsigned char v = off + 2;
+    unsigned int stackseg;
+
+    services.version = KMOD_SERVICE_ABI;
+    services.bytes = sizeof(services);
+    services.sample = sample_byte;
+    __asm__ volatile ("movw %%ss,%0" : "=r" (stackseg));
+    return module_callback((unsigned int __far *)_MK_FP(module_state->base, 0),
+        (const struct kmod_services __far *)_MK_FP(stackseg, &services),
+        (const unsigned char __far *)_MK_FP(stackseg, &v));
+}
+#endif
 #ifdef KMOD_MOUSE_STREAM
 static segment_s *mouse_text;
 static module_entry_t mouse_entry;
@@ -197,6 +223,12 @@ static int load_module(void *user_arg)
             return -EINVAL;
         break;
 #endif
+#ifdef CONFIG_KMOD_STATEFUL
+    case '6':
+        if (output != KMOD_SERVICE_ABI)
+            return -EINVAL;
+        break;
+#endif
     case '1':
         if (output == 0 || output > KMODCHAR_MAX_OUTPUT)
             return -EINVAL;
@@ -258,6 +290,21 @@ static int load_module(void *user_arg)
         module_dsp = 1;
     }
 #endif
+#ifdef CONFIG_KMOD_STATEFUL
+    if (header[3] == '6') {
+        module_state = seg_alloc(1, SEG_FLAG_KMOD);
+        if (!module_state) {
+            seg_put(text);
+            return -ENOMEM;
+        }
+        fmemsetb(0, module_state->base, 0, 16);
+        module_callback = (kmod_stateful_t)_MK_FP(text->base, entry);
+        module_output = KMOD_SERVICE_OUTPUT;
+        module_text = text;
+        return 0;
+    }
+#endif
+    module_read_byte = (module_entry_t)_MK_FP(text->base, entry);
 #ifdef CONFIG_KMOD_LPT
     module_lpt = header[3] == '2';
 #endif
@@ -337,6 +384,13 @@ static int kmodchar_ioctl(struct inode *inode, struct file *file,
 #endif
         text = module_text;
         module_text = NULL;
+#ifdef CONFIG_KMOD_STATEFUL
+        if (module_state) {
+            seg_put(module_state);
+            module_state = NULL;
+            module_callback = NULL;
+        }
+#endif
         module_read_byte = NULL;
         module_output = 0;
 #ifdef CONFIG_KMOD_LPT
@@ -490,6 +544,18 @@ static size_t kmodchar_read(struct inode *inode, struct file *file, char *buffer
     if ((unsigned int)buffer > 0xffffU - count ||
         verify_area(VERIFY_WRITE, buffer, count))
         return -EFAULT;
+#ifdef CONFIG_KMOD_STATEFUL
+    if (module_state) {
+        for (i = 0; i < count; ++i) {
+            int value = stateful_read_byte((unsigned int)file->f_pos + i);
+            if (value < 0 || value > 255)
+                break;
+            put_user_char(value, buffer + i);
+        }
+        file->f_pos += i;
+        return i || !count ? i : -EIO;
+    }
+#endif
     for (i = 0; i < count; ++i)
         put_user_char(module_read_byte((unsigned int)file->f_pos + i), buffer + i);
     file->f_pos += count;

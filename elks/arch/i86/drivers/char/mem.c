@@ -24,6 +24,8 @@
 #include <linuxmt/sched.h>
 #include <linuxmt/debug.h>
 #include <linuxmt/mem.h>
+#include <linuxmt/memory.h>
+#include <arch/system.h>
 #include <linuxmt/heap.h>
 #include <linuxmt/timer.h>
 #include <linuxmt/init.h>
@@ -129,6 +131,35 @@ static size_t kmem_write(struct inode *inode, struct file *filp, char *data, siz
     return len;
 }
 
+/* For now the in-tree kernel can vouch only for the known 640 KiB
+ * Tandy layout with its top 32 KiB withheld. Never infer the address
+ * from a memory cap alone or return a real-mode segment in PM. */
+static unsigned short graphics_segment(void)
+{
+#if defined(CONFIG_ARCH_IBMPC) && !defined(CONFIG_286_PMODE) && !CONFIG_RAMDISK_SEGMENT
+    list_s *n;
+    if (peekw(0xc000, 0xf000) != 0x4221 || peekb(0xfffe, 0xf000) != 0xff ||
+        peekw(0x0013, 0x0040) != 624 ||
+        membase >= memend || memend > 0x9800)
+        return 0;
+    if (dmesg_seg && dmesg_seg < 0xa000) {
+        struct dmesg_queue __far *q = _MK_FP(dmesg_seg, 0);
+        unsigned long bytes = (unsigned long)q->size + offsetof(struct dmesg_queue, base);
+        if (!q->size || dmesg_seg + ((bytes + 15) >> 4) > 0x9800)
+            return 0;
+    }
+    /* memend covers ordinary RAM; explicit UMB additions are also segments. */
+    for (n = _seg_all.next; n != &_seg_all; n = n->next) {
+        segment_s *s = structof(n, segment_s, all);
+        if (s->base < 0xa000 && (unsigned long)s->base + s->size > 0x9800)
+            return 0;
+    }
+    return 0x9800;
+#else
+    return 0;
+#endif
+}
+
 static int kmem_ioctl(struct inode *inode, struct file *file, int cmd, char *arg)
 {
     unsigned short retword;
@@ -166,6 +197,11 @@ static int kmem_ioctl(struct inode *inode, struct file *file, int cmd, char *arg
         break;
     case MEM_GETDMSG:
         retword = dmesg_seg;
+        break;
+    case MEM_GETGRAPHICS:
+        if (verify_area(VERIFY_WRITE, arg, sizeof(retword)))
+            return -EFAULT;
+        retword = graphics_segment();
         break;
         /* fall thru */
     default:

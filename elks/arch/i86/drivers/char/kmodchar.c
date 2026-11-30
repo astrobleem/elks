@@ -1,0 +1,521 @@
+#include <linuxmt/config.h>
+#include <linuxmt/errno.h>
+#include <linuxmt/fs.h>
+#include <linuxmt/init.h>
+#include <linuxmt/memory.h>
+#include <linuxmt/mm.h>
+#include <linuxmt/sched.h>
+#include <kmodchar.h>
+
+#include <arch/irq.h>
+#include <linuxmt/timer.h>
+#if defined(CONFIG_ARCH_IBMPC) && defined(CONFIG_ASYNCIO)
+#include <linuxmt/termios.h>
+#include <linuxmt/ntty.h>
+#define KMOD_MOUSE_STREAM 1
+#endif
+
+#if (!defined(CONFIG_ARCH_IBMPC) && !(defined(CONFIG_ARCH_PC98) && defined(CONFIG_CONSOLE_DIRECT))) || defined(CONFIG_286_PMODE) || defined(CONFIG_ROMCODE)
+#error Experimental character modules require a supported real-mode disk kernel
+#endif
+#if defined(CONFIG_KMOD_LPT) && defined(CONFIG_CHAR_DEV_LP)
+#error Built-in LP and the LPT module must not claim the same ports
+#endif
+
+#if defined(CONFIG_KMOD_DSP) && defined(CONFIG_CHAR_DEV_DSP)
+#error Built-in and loadable Sound Blaster routes are mutually exclusive
+#endif
+
+/*
+ * Only process-context file operations access this state. The single-CPU
+ * real-mode kernel does not preempt these paths, and they do not sleep.
+ * One reference per open file description covers duplicates and fork.
+ */
+static segment_s *module_text;
+static module_entry_t module_read_byte;
+static unsigned int module_output;
+static unsigned int open_files;
+#ifdef KMOD_MOUSE_STREAM
+static unsigned char module_mouse, mouse_open;
+static struct wait_queue mouse_wait;
+static struct termios mouse_termios;
+#if defined(CONFIG_CONSOLE_DIRECT) && defined(CONFIG_KEYBOARD_SCANCODE)
+#define KMOD_MOUSE_KEYBOARD 1
+extern int Current_VCminor;
+static int mouse_vc;
+static unsigned char mouse_keys;
+static volatile unsigned char key_head,key_tail;
+static unsigned char key_buf[32];
+
+/* Called by the console keyboard IRQ, only for an Alt chord. Whole
+ * packets are queued or dropped together, including both click edges. */
+int kmodchar_mouse_key(unsigned int scan, unsigned int vc)
+{
+    unsigned char x=0,y=0,b=0,h=key_head;
+    unsigned int n,used=(h-key_tail)&31;
+    if (!mouse_keys || !mouse_open || mouse_vc != vc)
+        return 0;
+    switch(scan) {
+    case 0x48: y=(unsigned char)-4; break;
+    case 0x50: y=4; break;
+    case 0x4b: x=(unsigned char)-4; break;
+    case 0x4d: x=4; break;
+    case 0x39: b=0x20; break; /* Alt+Space: left click */
+    case 0x1c: b=0x10; break; /* Alt+Enter: right click */
+    default: return 0;
+    }
+    n=b?6:3;
+    if (used+n>=32)
+        return 1;
+    key_buf[h]=0x40|b|(x>>6)|((y>>4)&12);
+    key_buf[(h+1)&31]=x&63;
+    key_buf[(h+2)&31]=y&63;
+    if (b) {
+        key_buf[(h+3)&31]=0x40;
+        key_buf[(h+4)&31]=key_buf[(h+5)&31]=0;
+    }
+    key_head=(h+n)&31;
+    wake_up(&mouse_wait);
+    return 1;
+}
+#endif
+
+static void mouse_tick(void *unused);
+static struct timer_list mouse_timer = { .tl_function = mouse_tick };
+
+static void mouse_tick(void *unused)
+{
+    if (!mouse_open)
+        return;
+    if (module_read_byte(KMOD_MOUSE_TICK) > 0)
+        wake_up(&mouse_wait);
+    mouse_timer.tl_expires = jiffies + (HZ + 39) / 40;
+    add_timer(&mouse_timer);
+}
+
+static int mouse_select(struct inode *inode, struct file *file, int type)
+{
+    if (MINOR(inode->i_rdev) != KMODCHAR_MOUSE_MINOR)
+        return 1;   /* preserve character-module fallback readiness */
+    if (type != SEL_IN)
+        return 0;
+    select_wait(&mouse_wait);
+#ifdef KMOD_MOUSE_KEYBOARD
+    if (mouse_keys)
+        return key_head!=key_tail;
+#endif
+    return module_read_byte(KMOD_MOUSE_READY) > 0;
+}
+#endif
+
+#ifdef CONFIG_KMOD_DSP
+static unsigned char module_dsp;
+#endif
+#ifdef CONFIG_KMOD_LPT
+static unsigned char module_lpt;
+#endif
+
+#ifdef CONFIG_ARCH_PC98
+static unsigned char module_bell;
+
+static void bell_off(void *unused)
+{
+    flag_t flags;
+    save_flags(flags);
+    clr_irq();
+    if (module_bell)
+        module_read_byte(KMOD_PC98_BEEP_OFF);
+    restore_flags(flags);
+}
+
+static struct timer_list bell_timer = {
+    .tl_function = bell_off
+};
+
+void kmodchar_pc98_bell(void)
+{
+    flag_t flags;
+    save_flags(flags);
+    clr_irq();
+    if (module_bell) {
+        del_timer(&bell_timer);
+        if (module_read_byte(KMOD_PC98_BEEP_ON)) {
+            bell_off(NULL);
+        } else {
+            bell_timer.tl_expires = jiffies + HZ / 10;
+            add_timer(&bell_timer);
+        }
+    }
+    restore_flags(flags);
+}
+#endif
+
+static unsigned int read_word(const unsigned char *p)
+{
+    return p[0] | ((unsigned int)p[1] << 8);
+}
+
+static int load_module(void *user_arg)
+{
+    unsigned char header[KMODCHAR_HEADER_LEN];
+    unsigned int size, entry, output, bytes;
+    segment_s *text;
+#ifdef CONFIG_KMOD_DSP
+    int error;
+#endif
+
+    if (module_text)
+        return -EBUSY;
+    if ((unsigned int)user_arg > 0xffffU - sizeof(unsigned int) ||
+        verify_area(VERIFY_READ, user_arg, sizeof(unsigned int)))
+        return -EFAULT;
+    bytes = get_user(user_arg);
+    if (bytes <= KMODCHAR_HEADER_LEN ||
+        bytes > KMODCHAR_HEADER_LEN + KMODCHAR_MAX_CODE)
+        return -EINVAL;
+    if ((unsigned int)user_arg > 0xffffU - bytes - sizeof(unsigned int) ||
+        verify_area(VERIFY_READ, user_arg, bytes + sizeof(unsigned int)))
+        return -EFAULT;
+    memcpy_fromfs(header, (char *)user_arg + sizeof(unsigned int), sizeof(header));
+    if (header[0] != 'K' || header[1] != 'M' ||
+        header[2] != 'C')
+        return -EINVAL;
+    size = read_word(header + 4);
+    entry = read_word(header + 6);
+    output = read_word(header + 8);
+    if (size != bytes - KMODCHAR_HEADER_LEN || entry >= size)
+        return -EINVAL;
+    if (header[3] != '4' && size > 512)
+        return -EINVAL;
+    switch (header[3]) {
+#ifdef KMOD_MOUSE_STREAM
+    case '4':
+        if (output & ~KMOD_MOUSE_KEYS)
+            return -EINVAL;
+        break;
+#endif
+    case '1':
+        if (output == 0 || output > KMODCHAR_MAX_OUTPUT)
+            return -EINVAL;
+        break;
+#ifdef CONFIG_KMOD_LPT
+    case '2':
+        /* The BIOS must report a real LPT1 at our one supported base. */
+        if (output != KMOD_LPT_PORT)
+            return -EINVAL;
+        if (peekw(0x0008, 0x0040) != KMOD_LPT_PORT)
+            return -ENODEV;
+        break;
+#endif
+#ifdef CONFIG_KMOD_DSP
+    case '3':
+        if (output != KMOD_SB_PORT)
+            return -EINVAL;
+        break;
+#endif
+#ifdef CONFIG_ARCH_PC98
+    case 'B':
+        if (output != KMOD_PC98_BEEP_PORT)
+            return -EINVAL;
+        break;
+#endif
+    default:
+        return -EINVAL;
+    }
+
+    /* No process owns this segment: it survives the loader process exit. */
+    text = seg_alloc((size + 15) >> 4, SEG_FLAG_KMOD);
+    if (!text)
+        return -ENOMEM;
+    fmemcpyb(0, text->base,
+        (char *)user_arg + sizeof(unsigned int) + KMODCHAR_HEADER_LEN,
+        current->t_regs.ds, size);
+    module_read_byte = (module_entry_t)_MK_FP(text->base, entry);
+#ifdef CONFIG_KMOD_DSP
+    if (header[3] == '3') {
+        error = sb_attach_module(module_read_byte);
+        if (error) {
+            module_read_byte = NULL;
+            seg_put(text);
+            return error;
+        }
+        module_dsp = 1;
+    }
+#endif
+#ifdef CONFIG_KMOD_LPT
+    module_lpt = header[3] == '2';
+#endif
+#ifdef KMOD_MOUSE_STREAM
+    module_mouse = header[3] == '4';
+#endif
+    module_output = output;
+    module_text = text;
+#ifdef CONFIG_ARCH_PC98
+    module_bell = header[3] == 'B';
+#endif
+    return 0;
+}
+
+static int kmodchar_ioctl(struct inode *inode, struct file *file,
+    unsigned int cmd, unsigned int arg)
+{
+    segment_s *text;
+#ifdef CONFIG_KMOD_DSP
+    int error;
+#endif
+
+#ifdef KMOD_MOUSE_STREAM
+    if (MINOR(inode->i_rdev) == KMODCHAR_MOUSE_MINOR) {
+        if (cmd == TCGETS)
+            return verified_memcpy_tofs((char *)arg, &mouse_termios, sizeof(mouse_termios));
+        if (cmd == TCSETS || cmd == TCSETSW || cmd == TCSETSF)
+            return verified_memcpy_fromfs(&mouse_termios, (char *)arg, sizeof(mouse_termios));
+        return -EINVAL;
+    }
+#endif
+    if (MINOR(inode->i_rdev) != KMODCHAR_CTL_MINOR)
+        return -EINVAL;
+    if (!suser())
+        return -EPERM;
+    switch (cmd) {
+    case KMODCHAR_LOAD:
+        return load_module((void *)arg);
+    case KMODCHAR_UNLOAD:
+        if (!module_text)
+            return -ENODEV;
+        if (open_files)
+            return -EBUSY;
+#ifdef CONFIG_KMOD_DSP
+        if (module_dsp) {
+            error = sb_detach_module();
+            if (error)
+                return error;
+            module_dsp = 0;
+        }
+#endif
+#ifdef CONFIG_ARCH_PC98
+        if (module_bell) {
+            flag_t flags;
+            save_flags(flags);
+            clr_irq();
+            del_timer(&bell_timer);
+            bell_off(NULL);
+            module_bell = 0;
+            restore_flags(flags);
+        }
+#endif
+#ifdef KMOD_MOUSE_STREAM
+        module_mouse = 0;
+#endif
+        text = module_text;
+        module_text = NULL;
+        module_read_byte = NULL;
+        module_output = 0;
+#ifdef CONFIG_KMOD_LPT
+        module_lpt = 0;
+#endif
+        seg_put(text);
+        return 0;
+    default:
+        return -EINVAL;
+    }
+}
+
+static int kmodchar_open(struct inode *inode, struct file *file)
+{
+    switch (MINOR(inode->i_rdev)) {
+    case KMODCHAR_CTL_MINOR:
+        return suser() ? 0 : -EPERM;
+#ifdef KMOD_MOUSE_STREAM
+    case KMODCHAR_MOUSE_MINOR:
+        if (!module_mouse || !module_text)
+            return -ENODEV;
+        if (file->f_mode != FMODE_READ)
+            return -EACCES;
+        if (mouse_open)
+            return -EBUSY;
+        {
+            int result=module_read_byte(KMOD_MOUSE_OPEN);
+#ifdef KMOD_MOUSE_KEYBOARD
+            mouse_keys=result==1 && (module_output & KMOD_MOUSE_KEYS) &&
+                current->tty && current->tty->minor==Current_VCminor;
+            if (mouse_keys) {
+                key_head=key_tail=0;
+                mouse_vc=Current_VCminor;
+                mouse_termios.c_cflag=B1200 | CS7 | CREAD;
+                ++open_files;
+                mouse_open=1;
+                printk("vmouse: no mouse found; Alt+arrows, Alt+Space/Enter active\n");
+                return 0;
+            }
+#endif
+            if (result)
+                return result==1?-ENODEV:-EBUSY;
+        }
+        mouse_termios.c_cflag = B1200 | CS7 | CREAD;
+        ++open_files;
+        mouse_open = 1;
+        mouse_timer.tl_expires = jiffies + 1;
+        add_timer(&mouse_timer);
+        return 0;
+#endif
+    case KMODCHAR_DEV_MINOR:
+        if (!module_text)
+            return -ENODEV;
+#ifdef KMOD_MOUSE_STREAM
+        if (module_mouse)
+            return -ENODEV;
+#endif
+            return -ENODEV;
+#ifdef CONFIG_ARCH_PC98
+        if (module_bell)
+            return -ENODEV;    /* only the existing console BEL controls KMCB */
+#endif
+#ifdef CONFIG_KMOD_DSP
+        if (module_dsp)
+            return -ENODEV;    /* KMC3 uses /dev/dsp, not /dev/kmoddemo */
+#endif
+#ifdef CONFIG_KMOD_LPT
+        if (module_lpt) {
+            if (file->f_mode != FMODE_WRITE)
+                return -EACCES;
+            if (open_files)
+                return -EBUSY;
+        }
+#endif
+        open_files++;
+        return 0;
+    default:
+        return -ENODEV;
+    }
+}
+
+static void kmodchar_release(struct inode *inode, struct file *file)
+{
+#ifdef KMOD_MOUSE_STREAM
+    if (MINOR(inode->i_rdev) == KMODCHAR_MOUSE_MINOR) {
+        mouse_open = 0;
+#ifdef KMOD_MOUSE_KEYBOARD
+        if (mouse_keys) {
+            mouse_keys=0;
+            --open_files;
+            return;
+        }
+#endif
+        del_timer(&mouse_timer);
+        module_read_byte(KMOD_MOUSE_CLOSE);
+        --open_files;
+        return;
+    }
+#endif
+    if (MINOR(inode->i_rdev) == KMODCHAR_DEV_MINOR)
+        open_files--;
+}
+
+static size_t kmodchar_read(struct inode *inode, struct file *file, char *buffer,
+    size_t count)
+{
+    unsigned int i;
+
+#ifdef KMOD_MOUSE_STREAM
+    if (MINOR(inode->i_rdev) == KMODCHAR_MOUSE_MINOR) {
+        int v;
+        if (!count)
+            return 0;
+        if (count > 16)
+            count = 16;
+        if ((unsigned int)buffer > 0xffffU - count ||
+            verify_area(VERIFY_WRITE, buffer, count))
+            return -EFAULT;
+        for (i = 0; i < count; ++i) {
+#ifdef KMOD_MOUSE_KEYBOARD
+            if(mouse_keys) {
+                unsigned char t=key_tail;
+                if(t==key_head)
+                    break;
+                v=key_buf[t];
+                key_tail=(t+1)&31;
+            } else
+#endif
+            v = module_read_byte(KMOD_MOUSE_READ);
+            if (v < 0 || v > 255)
+                break;
+            put_user_char(v, buffer + i);
+        }
+        return i ? i : -EAGAIN;
+    }
+#endif
+    if (MINOR(inode->i_rdev) != KMODCHAR_DEV_MINOR)
+        return -EINVAL;
+#ifdef CONFIG_KMOD_LPT
+    if (module_lpt)
+        return -EINVAL;
+#endif
+    if (file->f_pos < 0)
+        return -EINVAL;
+    if (file->f_pos >= module_output)
+        return 0;
+    if (count > module_output - (unsigned int)file->f_pos)
+        count = module_output - (unsigned int)file->f_pos;
+    if ((unsigned int)buffer > 0xffffU - count ||
+        verify_area(VERIFY_WRITE, buffer, count))
+        return -EFAULT;
+    for (i = 0; i < count; ++i)
+        put_user_char(module_read_byte((unsigned int)file->f_pos + i), buffer + i);
+    file->f_pos += count;
+    return count;
+}
+
+#ifdef CONFIG_KMOD_LPT
+static size_t kmodchar_write(struct inode *inode, struct file *file, char *buffer,
+    size_t count)
+{
+    unsigned int i;
+    int error;
+
+    if (MINOR(inode->i_rdev) != KMODCHAR_DEV_MINOR || !module_lpt)
+        return -EINVAL;
+    /* Limit time spent in one non-sleeping file operation. */
+    if (count > 64)
+        count = 64;
+    if ((unsigned int)buffer > 0xffffU - count ||
+        verify_area(VERIFY_READ, buffer, count))
+        return -EFAULT;
+    for (i = 0; i < count; ++i) {
+        switch (module_read_byte(get_user_char(buffer + i))) {
+        case KMOD_LPT_SENT:
+            continue;
+        case KMOD_LPT_BUSY:
+            error = -EAGAIN;
+            break;
+        case KMOD_LPT_PAPER:
+            error = -ENOSPC;
+            break;
+        default:
+            error = -EIO;
+            break;
+        }
+        return i ? i : error;
+    }
+    return count;
+}
+#endif
+
+static struct file_operations kmodchar_fops = {
+    .read = kmodchar_read,
+#ifdef CONFIG_KMOD_LPT
+    .write = kmodchar_write,
+#endif
+#ifdef KMOD_MOUSE_STREAM
+    .select = mouse_select,
+#endif
+    .ioctl = kmodchar_ioctl,
+    .open = kmodchar_open,
+    .release = kmodchar_release
+};
+
+void INITPROC kmodchar_init(void)
+{
+    if (register_chrdev(KMOD_CHAR_MAJOR, "kmodchar", &kmodchar_fops))
+        printk("kmodchar: cannot register device\n");
+}

@@ -23,6 +23,7 @@
  */
 
 #include <linuxmt/config.h>
+#include <kmodchar.h>
 #include <linuxmt/kernel.h>
 #include <linuxmt/sched.h>
 #include <linuxmt/types.h>
@@ -56,6 +57,7 @@ char kbd_name[] = "scan";
 #include "KeyMaps/keymaps.h"
 
 extern int kraw;
+extern int Current_VCminor;
 /*
  *	Keyboard state - the poor little keyboard controller hasnt
  *	got the brains to remember itself.
@@ -270,6 +272,12 @@ static void keyboard_irq(int irq, struct pt_regs *regs)
     /* no further processing on key release for non-status keys*/
     if (keyReleased)
 	return;
+
+#if defined(CONFIG_KMOD_CHAR) && defined(CONFIG_ASYNCIO) && defined(CONFIG_ARCH_IBMPC) && defined(CONFIG_CONSOLE_DIRECT)
+    if ((ModeState & (CTRL|ALT)) == ALT &&
+        kmodchar_mouse_key(code, Current_VCminor))
+        return;
+#endif
 
     switch(mode & 0xC0) {
     /* --------------Handle Function keys-------------- */

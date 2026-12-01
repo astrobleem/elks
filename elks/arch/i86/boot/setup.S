@@ -698,6 +698,13 @@ data_reloc:
 //	call putc
 
 
+#if defined(CONFIG_PM_RAMROOT_DEMO) && !defined(CONFIG_PICOM_DISK)
+	// Preselect VGA only for the graphics demo, not the disk test's console.
+	push %bp
+	mov $0x0012,%ax
+	int $0x10
+	pop %bp
+#endif
 // Load registers as kernel expects
 
 	mov -22(%bp),%ax   // kernel .data segment

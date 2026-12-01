@@ -35,6 +35,12 @@ include $(BASEDIR)/Makefile-rules
 
 OBJS  = init.o ll_rw_blk.o genhd.o hdinfo.o
 OBJS += bioshd.o bios.o             # CONFIG_BLK_DEV_BFD / CONFIG_BLK_DEV_BHD
+ifdef CONFIG_PICOM_DISK
+OBJS += picomem-mailbox.o picomem-hd.o
+ifneq ($(CONFIG_PICOM_DISK_DATA_MODULE):$(filter y,$(CONFIG_PICOM_DISK_SCRATCH_RW) $(CONFIG_PICOM_DISK_SELECTED_RW)),y:)
+OBJS += picomem-volume.o
+endif
+endif
 OBJS += ata.o ata-cf.o              # CONFIG_BLK_DEV_ATA_CF
 OBJS += rd.o                        # CONFIG_BLK_DEV_RAM
 OBJS += idequery.o                  # CONFIG_IDE_PROBE

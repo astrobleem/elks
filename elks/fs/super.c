@@ -14,6 +14,7 @@
 #include <linuxmt/string.h>
 #include <linuxmt/mm.h>
 #include <linuxmt/fs.h>
+#include <linuxmt/fcntl.h>
 #include <linuxmt/kdev_t.h>
 #include <linuxmt/devnum.h>
 #include <linuxmt/debug.h>
@@ -412,15 +413,19 @@ int sys_mount(char *dev_name, char *dir_name, int type, int flags)
     else if (MAJOR(inodep->i_rdev) >= MAX_BLKDEV)
         retval = -ENXIO;
     else
-        retval = open_filp((flags & MS_RDONLY) ? 1 : 3, inodep, &filp);
+        retval = open_filp((flags & MS_RDONLY) ? O_RDONLY : O_RDWR, inodep, &filp);
     if (retval) {
         iput(inodep);
         return retval;
     }
 
     retval = do_mount(inodep->i_rdev, dir_name, fstype->type, flags, NULL);
-    if (retval && filp)
+    if (retval)
         close_filp(inodep, filp);
+    else
+        /* The mount holds the driver open until sys_umount(), but does
+         * not own a file-table slot. Match mount_root() here. */
+        filp->f_count = 0;
     iput(inodep);
 
     return retval;

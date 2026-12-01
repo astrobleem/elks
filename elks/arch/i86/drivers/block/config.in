@@ -32,6 +32,23 @@ mainmenu_option next_comment
 
 	bool 'ATA-CF drive support'	        CONFIG_BLK_DEV_ATA_CF	n
 
+    if [ "$CONFIG_ARCH_IBMPC" == "y" ] && [ "$CONFIG_286_PMODE" == "y" ] && [ "$CONFIG_BLK_DEV_ATA_CF" == "y" ]; then
+        bool 'Use PicoMEM mailbox instead of ATA ports' CONFIG_PICOM_DISK n
+        if [ "$CONFIG_PICOM_DISK" == "y" ]; then
+            bool 'Attach read-only PicoMEM HDD1 after boot (experimental)' CONFIG_PICOM_DISK_DATA_LATE n
+            if [ "$CONFIG_PICOM_DISK_DATA_LATE" == "y" ]; then
+                bool 'Load PicoMEM HDD1 validation from a trusted module (experimental)' CONFIG_PICOM_DISK_DATA_MODULE n
+                if [ "$CONFIG_PICOM_DISK_DATA_MODULE" == "y" ]; then
+                    bool 'Allow explicit write attach for disposable MIRDATA HDD1' CONFIG_PICOM_DISK_SCRATCH_RW n
+                    bool 'Allow write attach to a selected FAT16 HDD1' CONFIG_PICOM_DISK_SELECTED_RW n
+                fi
+            fi
+            if [ "$CONFIG_PICOM_DISK_DATA_LATE" != "y" ]; then
+                bool 'Allow writes to identified disposable MIRDATA HDD1 only' CONFIG_PICOM_DISK_SCRATCH_RW n
+            fi
+        fi
+    fi
+
 	if [ "$CONFIG_ARCH_IBMPC" == "y" ]; then
 		bool 'XT MFM hard drive support' CONFIG_BLK_DEV_MFMHD n
 	else

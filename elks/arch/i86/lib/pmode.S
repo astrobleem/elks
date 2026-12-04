@@ -49,32 +49,65 @@ pm_cs:
         pop     %bp
         ret                     // return (in PM) to gdt_init -> crt0 -> start_kernel
 
-// Exception/fault catch + reporter
-// gdt_init() points IDT 0..31 at pm_fault_panic + vec*8 and the rest at pm_fault_panic2.
-// Each stub pushes its vector then jumps to the common reporter, which prints
-// "EXC=<vecnum>-<errcode>-<IP>-<CS>-<FLAGS>-<rest of stack[0..4]>" on COM1 and halts.
-// <num> is the exception number: #DF=08, #TS=0A, #NP=0B, #SS=0C, #GP=0D.
-// Faulting CS will be known selector number: CODE 0008, DATA 0010, FTEXT 0018.
-
+// Unhandled PM faults: fixed-width stubs match idt_init()'s 8-byte stride.
+// Normalize the error-code slot, preserve the interrupted segment registers,
+// and call the fatal C reporter on a stack in the kernel data segment.
         .balign 2
         .global pm_fault_vector
         .extern pm_exception_handler
 pm_fault_vector:
         .set    fltv, 0
         .rept   32              // first 32 IDT entries report vector numbers 0..31
+        // CPU exceptions with an error word already have one on the stack.
+        .if fltv == 8 || (fltv >= 10 && fltv <= 14) || fltv == 17
+        nop; nop
+        .else
+        pushw   $0
+        .endif
         pushw   $fltv
-        jmp     pm_fault_common
-        nop; nop; nop;          // each entry is 5 bytes code + 3 bytes NOP
+        .byte   0xe9
+        .word   pm_fault_common - (. + 2)
+        nop
         .set    fltv, fltv + 1
         .endr
+        pushw   $0
         pushw   $0x00FF         // remainder vectors >= 32 report vector 255
 pm_fault_common:
-        push    %es             // save ES & DS for display in case of bad segment
-        push    %ds             // register load or limit/protection violation,
-        push    $SEL_KDATA      // then load valid DS for C handler
-        pop     %ds
+        push    %es
+        push    %ds
+        mov     %sp,%bx
+        mov     %ss,%cx
+        mov     $SEL_KDATA,%ax
+        mov     %ax,%ds
+        cmpb    $0,pm_fault_busy
+        jne     pm_fault_halt
+        movb    $1,pm_fault_busy
+        mov     %cx,%es         // keep the original frame accessible
+        mov     %ax,%ss
+        mov     $pm_fault_stack_top,%sp
+        // Push the seven normalized frame words as C arguments, right to left.
+        pushw   %es:12(%bx)     // FLAGS
+        pushw   %es:10(%bx)     // CS
+        pushw   %es:8(%bx)      // IP
+        pushw   %es:6(%bx)      // error
+        pushw   %es:4(%bx)      // vector
+        pushw   %es:2(%bx)      // original ES
+        pushw   %es:(%bx)      // original DS
+        mov     %ax,%es
         call    pm_exception_handler
-        // no return
+pm_fault_halt:
+        cli
+1:      hlt
+        jmp     1b
+
+        .pushsection .bss
+        .balign 2
+pm_fault_busy:
+        .zero   2
+pm_fault_stack:
+        .zero   1024
+pm_fault_stack_top:
+        .popsection
 
 // send AL to COM1. Used as early_putchar before console init.
         .global putc_ser

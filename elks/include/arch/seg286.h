@@ -85,7 +85,8 @@ struct dtr {
 
 void pm_early_init(void);       /* build early CS, DS and .fartext GDT selector enries */
 void pm_fault_vector(void);     /* PM exception handler: display info and halt */
-void pm_exception_handler(int arg); /* display exception info and panic */
+void pm_exception_handler(unsigned ds, unsigned es, unsigned vec, unsigned err,
+                          unsigned ip, unsigned cs, unsigned flags);
 
 /* load GDTR and IDTR, set PM via SMSW/LMSW, reload CS */
 void enable_protected_mode(struct dtr *gdtr, struct dtr *idtr);
